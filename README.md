@@ -1,327 +1,419 @@
-# 대전 독거노인 복지 안내 · 이상신호 감지 시스템
-### LLM + RAG for elderly welfare (Daejeon)
+# Daejeon Elderly Welfare HUB — Welfare Q&A and Abnormal-Signal Detection for Seniors Living Alone
 
-대전광역시 독거노인을 위한 음성·문자 AI입니다. 어르신이 음성 또는 글로 복지
-관련 질문을 하면 **대전 공공문서에 근거해(RAG) LLM이 답변**하고, 대화 속 반복
-증상 호소나 정서적 이상신호를 감지해 **사회복지사에게 알림**을 보냅니다.
+### LLM + RAG for elderly welfare (Daejeon) · AI Project II, Team 8 (민뚜쩌 · 박희재 · 오랑거)
 
-> **구성 원칙**: 현재 배포는 **온디바이스(로컬 Ollama) LLM — EXAONE 3.5 2.4B** 와
-> **RAG**로 답변을 생성합니다(개인정보가 외부로 나가지 않음). LLM은 언어 능력을,
-> RAG는 대전 공공데이터에 대한 **근거**를 제공해 환각을 막습니다. 검색·재랭킹·
-> 음성인식·이상신호 분석도 모두 로컬에서 수행합니다. 답변 모델은 `LLM_BACKEND`
-> 로 교체할 수 있어 클라우드 API(OpenAI·Gemini)로도 전환 가능하지만, **평가·시연에
-> 사용한 모델은 온디바이스 EXAONE 3.5 2.4B** 입니다.
+A welfare-counselling AI for seniors who live alone in Daejeon (76,662 people in 2025).
+
+- Seniors ask by text, photo or voice. Answers are **grounded in Daejeon and Ministry of Health and Welfare public documents (RAG)**.
+- The conversation is also screened for **abnormal signals** (crisis wording, low mood, repeated symptoms). Warnings appear on the **social-worker (admin) screen**.
+- Retrieval, reranking, signal analysis and answer generation all run on **our own GPU server (Ollama)**. No external AI API is required.
+
+> **Live service:** <https://aiproject2.duckdns.org> (AWS GPU server · always-on via systemd · HTTPS · installable PWA)
+> The site is unreachable while the server instance is stopped.
 
 ---
 
-## 개발 진행 현황 (Roadmap)
+## 1. Features
 
-| 단계 | 내용 | 상태 |
+| Feature | What it does | Code |
 |---|---|---|
-| **1. 텍스트 대화** | RAG 기반 복지 Q&A (정제·재랭킹·관련성 게이트·의도 라우팅) | ✅ **완료** |
-| **2. 이상신호 감지** | 감정 분석 + 증상 반복 + 개인 baseline 지표 | ✅ 구현 (고도화 예정) |
-| **3. 두 모델 융합** | 하나의 입력을 ①복지 안내 + ②이상신호로 동시 처리 | ✅ 통합 완료 |
-| 4. 음성 대화 | STT·TTS voice-to-voice (핸즈프리) | 🔷 실험 구현 |
-| 5. UI 디자인 | 정부포털 스타일 · 접근성 · 모바일/PWA | ✅ 구현 |
-| 6. 평가 | 정량 평가 하네스 (RAG·이상신호·답변품질·모델비교) | ✅ 구축 |
-| **7. 사람 맞춤형** | 계정별 프로필로 **받을 수 있는 복지 자동 추천** + 프로필 반영 상담 | ✅ **구현** |
-| **8. 계정·관계형 DB** | 회원가입·비밀번호(해시), MySQL(users·profiles·chat_logs·복지 카탈로그), 대화 기억 | ✅ **구현** |
-| **9. 배포(서비스화)** | AWS 서버 공개 배포 · 고정 IP · 폰 접속(PWA) | ✅ **구현** |
-
-**성능 (재현 가능):** 사람이 만든 정답지(`data/eval/ground_truth_rag.jsonl`,
-200문항 = 정보 질문 150 + 범위 밖 50)로 **검색 정확도**와 **범위 밖 안전 거절**,
-그리고 **이상신호 감지**를 정량 측정합니다. 측정 지표는 **Hit@1 / Hit@3**(정답
-근거가 상위 1·3개 안에 검색됐는가), **범위 밖 거절률**, 이상신호 **3단계 정확도 ·
-위험 Recall** 입니다.
-
-> 📊 **최신 수치는 `data/eval/eval_report.md` 에 자동 기록됩니다.**
-> 재현: `RAG_REINDEX=1 python eval_ground_truth.py` (로컬 Ollama·모델 필요).
-> 숫자를 본문에 직접 적지 않는 이유: 온디바이스 2.4B 모델과 코퍼스가 바뀌면
-> 값이 달라지므로, **커밋된 리포트가 유일한 공식 수치**가 되도록 합니다.
-
-> ⚠️ Hit@K·거절률은 **검색 전용** 지표라 답변 경로(에이전트 on/off)와 무관합니다.
-> 답변 문장의 정확도(사실 일치·충실성)는 별도 평가이며, 과장된 수치를 본문에
-> 싣지 않습니다. 필요한 답변 품질 지표는 정답지의 `facts` 필드로 측정할 수 있습니다.
+| **Welfare Q&A (RAG)** | Question label → bge-m3 retrieval (20 candidates) → reranking → relevance gate → EXAONE 3.5 answer | `src/pipeline.py`, `src/rag_pipeline.py` |
+| **Crisis safety net** | Phrases such as "I want to die" skip retrieval and generation, return a **fixed 109 · 119 · 129 referral**, and raise a "crisis" alert for the admin | `src/crisis.py` |
+| **Abnormal-signal detection** | Sentiment score · repeated symptoms · LLM judgement → normal / caution / danger | `src/abnormal_signal.py` |
+| **Admin (social-worker) screen** | Logging in as admin shows a **signal monitor for every senior** (per-person cards and timeline) | `src/admin_monitor.py`, `scripts/create_admin.py` |
+| **Personalised welfare** | Recommends programmes from age, income, district, living alone, mobility and illness | `src/welfare_rules.py` |
+| **Programme detail view** | Tapping a card shows why the senior qualifies, target group, support, how to apply, contact and source (no chatbot round-trip). Meal delivery shows the provider phone number for the senior's district | `src/welfare_details.py` |
+| **Photo understanding** | Bills and medicine bags → Gemini (if a key is set) → on-server `qwen2.5vl:3b` → OCR, with automatic fallback | `src/image_reader.py` |
+| **Hallucination guards** | Removes phone numbers and number fragments not found in the sources. **Unsupported-programme check**: if the programme named in the question is not in the sources, no answer is generated. Blocks English answers; rules for correcting false premises | `src/llm.py` |
+| **Accessibility** | Large text (3 levels) · high contrast (7:1) · ≥16px on phones · reduced-motion animation | `app.py` |
+| Voice chat | Whisper STT + hands-free (VAD) — **experimental** | `app.py`, `src/vad_stream.py` |
 
 ---
 
-## 시스템 아키텍처 (2-layer)
+## 2. Architecture
 
 ```
-어르신 입력 (음성 또는 문자)
-    │
-  STT (Whisper, 로컬)  →  텍스트
-    │
-  의도 라우팅 ── 인사·잡담 ─▶ 따뜻한 대화형 응답 (RAG 미사용)
-    │  └ 복지 질문
-    ├─▶ Layer 1: RAG  (정제 → 섹션 청킹 → bge-m3 임베딩 → ChromaDB 후보 10
-    │              → cross-encoder 재랭킹 → 관련성 게이트 → 상위 3)
-    │
-    └─▶ Layer 2: 이상신호 분석 (증상 반복 + 감정 점수 + 개인 baseline)
-    │
-  LLM (온디바이스 로컬 Ollama · EXAONE 3.5 2.4B / 클라우드 API 전환 가능) — 검색 근거만으로 한국어 답변
-    │
-  응답 생성  +  (이상신호 시) 사회복지사 알림 요약
+Senior input (text · photo · voice)
+   │
+   ├─ Crisis wording?     ─▶ fixed 109·119·129 referral + admin "crisis" alert (no retrieval, no generation)
+   ├─ Greeting / chat?    ─▶ short, warm reply
+   ├─ Not about welfare?  ─▶ polite refusal + community-centre referral (no retrieval)
+   │
+   ├─ Question label (14 labels: 10 welfare topics + other welfare · out of scope · small talk · crisis)
+   ├─ Retrieval: bge-m3 → 20 candidates → bge-reranker-v2-m3 rerank (+ label-keyword boost)
+   │             optional hybrid mode: BM25 + bge-m3 candidates merged with RRF (off by default, see 3-4)
+   ├─ Unsupported-programme check: programme name not in the sources → "not found in our documents"
+   ├─ Relevance gate: top-1 relevance below the gate → no invented answer, community-centre referral
+   ├─ EXAONE 3.5 2.4B (Ollama) answers from the retrieved chunks only (agent: tool choice, multi-intent split)
+   └─ Post-processing: strip phone numbers / "(example)" not in the sources, block English answers
+   │
+   └─ (always) abnormal-signal analysis → caution/danger appears on the admin screen
 ```
 
-**핵심 설계**
-- **정확성(근거 기반)**: LLM이 아는 지식이 아니라 검색된 대전 공공문서 근거로만 답변.
-- **개인정보 보호**: 검색·이상신호 분석은 로컬, 민감정보는 서버 암호화·접근통제로 처리.
-  (`LLM_BACKEND=ollama`로 답변까지 완전 온디바이스 실행도 선택 가능.)
-- **안정성**: 모델 추론을 Streamlit과 분리된 별도 워커 프로세스에서 실행(bus error 방지).
-- **검색 정밀도**: 임베딩으로 후보를 넓게 뽑고 cross-encoder로 재랭킹.
-- **환각 억제**: 관련성 게이트 — 검색 점수가 낮으면 잘못된 근거로 답하지 않고 주민센터 안내.
-- **자연스러운 대화**: 인사/잡담은 라우터가 따뜻하게 응대.
-- **off-domain 가드**: 복지와 무관한 질문(투자·반려동물·여행·가전 등)은 검색 전에
-  걸러 곧바로 안전 안내 → 대규모 시설 데이터에서도 환각 없이 100% 거절.
+### Question labels (professor feedback)
+The output is always **one of 14 fixed labels**. The decision order and keywords are in [`docs/LABELS.md`](docs/LABELS.md).
 
-## 파일 구성
+1. **Crisis** → **small talk** → **out of scope** (rules)
+2. **10 topics**: the topic with the highest document-term keyword score (keywords of 3+ characters score 2, shorter ones 1)
+3. No keyword → **nearest training question** (char 2–3-gram TF-IDF kNN; e.g. "It's hard to keep up with meals" → free meals)
+4. Still nothing → **other welfare**
 
-| 파일 | 역할 |
+**Score definitions**
+
+| Score | Definition |
 |---|---|
-| `src/config.py` | 모델·임계값 등 설정 (LLM/임베딩/재랭킹/게이트) |
-| `src/rag_pipeline.py` | **Step 1** 문서 로딩(PDF/MD/TXT/CSV/XLS/XLSX)·정제·청킹·재랭킹·검색 |
-| `src/reranker.py` | Cross-encoder 재랭킹 (BAAI/bge-reranker-v2-m3) |
-| `src/router.py` | 의도 라우팅 (인사·잡담 vs 복지 질문) |
-| `src/embeddings.py` | bge-m3 임베딩 (+ 오프라인 TF-IDF 대체) |
-| `src/stt.py` | **Step 2** Whisper 음성인식 |
-| `src/abnormal_signal.py` | **Step 3** 감정 분석 + 증상 반복 + baseline 이상징후 |
-| `src/llm.py` | LLM 클라이언트(클라우드 API: OpenAI/GPT-4o·Gemini·Groq, 또는 로컬 Ollama) + 프롬프트(근거 기반·잡담·거절) |
-| `src/pipeline.py` | **Step 4** 전체 통합 (라우팅·게이트·알림) |
-| `src/agent.py` | **실험** 에이전트 (도구 호출 + 다중 의도 플래너, 로컬·안전) |
-| `src/worker.py`, `src/worker_server.py` | 모델 추론용 별도 워커 프로세스 |
-| `src/vad_stream.py`, `src/tts.py` | 핸즈프리 음성(VAD) · 로컬 TTS |
-| `app.py` | Streamlit 웹/모바일 데모 (정부포털 스타일, PWA, 로그인·맞춤 복지·대화 기억) |
-| `src/welfare_rules.py` | **사람 맞춤형** 복지 자격 규칙표 + 프로필 매칭 |
-| `src/db.py` | 저장소 계층 — 프로필·대화·계정(MySQL 또는 파일), 비밀번호 해시 |
-| `src/seed_welfare.py` | 복지 카탈로그 시딩(기본표 → DB) |
-| `profile_match.py` | 맞춤형 CLI 데모(프로필→복지 추천, `--rag` 근거) |
-| `profile_server.py`, `app_personal.py` | 맞춤형 웹(FastAPI) — 폼·로그인·맞춤 상담 |
-| `deploy/` | 배포 가이드·스키마·systemd (`DEPLOY*.md`, `schema.sql`, `STABLE_ACCESS.md`) |
-| `desktop_app.py` | 데스크톱 앱(전체화면) 실행기 |
-| `run_phone.sh` | 휴대폰용 로컬 HTTPS 실행기 (마이크 지원) |
-| `set_hero_image.py` | 홈 배너 배경 이미지 설정 |
-| `evaluate.py` | RAG Hit@k · 이상신호 F1 평가 |
-| `eval_qa.py` | 답변 품질 평가 (200문항, `data/eval/qa_200.jsonl`) |
-| `eval_models.py` | 여러 로컬 LLM 성능 비교 |
-| `eval_agent.py` | 결정형 vs 에이전트 파이프라인 비교 |
-| `make_eval200.py` | 200문항 평가셋 생성기 |
-| `data/welfare_docs/` | 복지 문서 (실데이터 + 샘플) |
+| Relevance | Sigmoid of the reranker logit (0–1) |
+| Ranking | relevance + w × [chunk contains a keyword of the question's label] (w = 0.2 in the current codebook) |
+| Gate | Uses the **original relevance without the boost** of the top-ranked chunk, so the boost cannot hide "no evidence" |
 
-## 설치 & 실행
+---
+
+## 3. Evaluation
+
+> Every number below can be regenerated with the commands shown. Each report records when and where it was run.
+> Numbers from different procedures (5-repeat split vs 4-fold) are reported separately and are not compared directly.
+
+### Evaluation data
+| Set | Contents | Purpose |
+|---|---|---|
+| [`data/eval/ground_truth_rag.jsonl`](data/eval/ground_truth_rag.jsonl) — 200 questions | 150 welfare (10 topics × 15) + 50 out of scope. Each has a label, gold keyword, source document, short reference answer and key facts | Retrieval, labels, refusal |
+| [`data/eval/adversarial_rag.jsonl`](data/eval/adversarial_rag.jsonl) — 60 questions | 24 false premise · 18 non-existent programme · 18 detail not in the documents | False answers |
+
+- The answer key is an **AI-assisted draft built from the official documents, reviewed topic by topic by one teammate** — it was not written by people from scratch.
+- **Label reliability:** a teammate re-labelled 50 questions without seeing the answer key, using only the label definitions → **44/50 = 88.0% agreement, Cohen's κ = 0.87**. All 6 disagreements are definition boundaries (e.g. weather → out of scope vs small talk) — [`data/eval/label_agreement.md`](data/eval/label_agreement.md).
+
+### 3-1. Welfare retrieval — feedback loop + 4-fold cross-validation (2026-11-24)
+The 200 questions are split into 4 folds by topic. Roles rotate: **train 50% / validation 25% / test 25%**, so **every question is tested exactly once**.
+
+- **Train**: fits the nearest-question classifier.
+- **Validation (feedback loop, `tune.py`)**: a for-loop over 288 settings (kNN k 3 × similarity threshold 4 × candidate pool 2 × keyword boost 4 × gate 3; reranker fixed ON) measures validation label accuracy, **stops as soon as it reaches 95%**, otherwise runs to the end and keeps the best.
+- **Test**: measured once with the chosen setting. The **pre-tuning production setting (baseline)** is measured on the same questions.
+
+| Metric (4-fold mean ± SD) | Baseline | Feedback loop |
+|---|---|---|
+| Label accuracy (14 labels) | 79.5% ± 4.1 | **87.0% ± 3.5** |
+| Hit@1 | 64.7% ± 1.1 | 66.7% ± 3.5 |
+| Hit@3 | 78.6% ± 5.0 | **82.0% ± 2.7** |
+| Out-of-scope refusal · welfare answer rate | 98.1% · 99.3% | 98.1% · 99.3% (`eval_cv.py cv --folds 4`) |
+
+Hit@K = a chunk containing the gold keyword is in the top K.
+
+- **The 95% target was not reached.** Best validation label accuracy was 94% (fold 1); the four folds gave 94 · 90 · 86 · 90%. Label accuracy depends only on k and the similarity threshold, not on retrieval settings, so reaching 95% needs **better keywords and label data** rather than more hyperparameters.
+- **Codebook** `data/best_params.json` (best mean over the 4 validation folds): `k=1 · threshold 0 · reranker ON · 20 candidates · keyword boost 0.2 · gate 0.1`. The app (`src/config.py`) reads it. With this codebook the adversarial set gave false 2 · needs-review 6 by the automatic scorer (previous setting 1 · 8).
+- **Why the reranker is fixed ON**: when the loop could turn it off, OFF was chosen for a slightly higher Hit@1. But on the adversarial set that codebook got worse under the automatic scorer: false 1 → 4, needs-review 8 → 10.
+- **Why the gate is chosen from a few candidates**: "learning" it from 100 training questions swung between 0.0 (safety net off) and 0.58 (20% of welfare questions refused).
+
+```bash
+python3 tune.py                   # ① estimate loop performance with 4-fold ② save the best mean-validation setting as the codebook
+python3 tune.py --rerank both     # let the loop choose the reranker too (for comparison)
+python3 eval_cv.py cv --folds 4   # report with the settings comparison → data/eval/cv_report_4fold.md
+```
+`src/config.py` reads candidates, reranker, keyword boost, gate, kNN k and threshold from the codebook (environment variable > codebook > built-in default; a codebook gate of 0 is ignored). The codebook is generated on the server and is not committed.
+
+**Earlier improvement steps (11-21 to 11-23, 50/25/25 split × 5 repeats with the old gate-learning procedure — for step-by-step comparison only, not reproducible with the current code)**
+
+| Step | Hit@1 | Hit@3 | Cause |
+|---|---|---|---|
+| Old server index (5 PDFs missing) | 44.4% | 58.8% | Energy voucher, suicide prevention and basic pension documents missing |
+| Index rebuilt | 64.7% | 75.9% | **Corpus fixed** |
+| + home-visit health care document added | 66.8% | 79.6% | **Corpus extended** (home-visit health care Hit@3 20% → 58%) |
+| + label-keyword boost · 20 candidates | 68.4% | **84.4%** | **Retrieval improved** |
+
+**Embedding model and chunk size (2026-11-24, 4-fold)**
+
+Each setting chose its own hyperparameters on validation and was then measured on the same test questions (mean ± SD, `cv_report_4fold.md` section 1-2).
+
+| Retrieval setting | Chunks | Hit@1 | Hit@3 | Validation score | Embedding time (GPU) |
+|---|---|---|---|---|---|
+| **bge-m3 · 400 chars (production)** | 4,409 | 69.3% ± 1.1 | 80.6% ± 5.2 | **88.5% ± 1.8** | 150 s |
+| bge-m3 · 300 chars | 5,871 | 57.4% ± 3.9 | 76.0% ± 3.1 | 84.7% ± 5.3 | 151 s |
+| bge-m3 · 600 chars | 2,984 | 65.3% ± 5.6 | 78.7% ± 2.2 | 87.8% ± 3.3 | 150 s |
+| multilingual-e5-large · 400 chars | 4,409 | 65.3% ± 6.0 | 78.0% ± 7.2 | 86.4% ± 2.6 | 152 s |
+| ko-sroberta-multitask · 400 chars | 4,409 | 70.7% ± 9.1 | 81.4% ± 5.6 | 86.7% ± 2.6 | **25 s** |
+
+- **Decision: keep bge-m3 with 400-character chunks** — highest validation score and smallest spread between folds.
+  - ko-sroberta has a similar test mean but a large spread (Hit@1 ± 9.1) and a lower validation score. It embeds 6× faster, so it is a **candidate for a lighter deployment**.
+  - 300-character chunks lose a lot of Hit@1. Label accuracy (87%) does not depend on retrieval settings, so it is the same for all rows.
+- Caveat: Hit@K checks whether the gold keyword appears in a chunk, which favours larger chunks.
+- These Hit@1 values differ slightly from 3-1 because this comparison also lets each setting choose the reranker.
+
+Reproduce:
+```bash
+python3 eval_cv.py dump                                                  # production index
+EMBED_DEVICE=cuda python3 eval_cv.py dump --embed intfloat/multilingual-e5-large
+EMBED_DEVICE=cuda python3 eval_cv.py dump --embed jhgan/ko-sroberta-multitask
+EMBED_DEVICE=cuda python3 eval_cv.py dump --chunk-size 300
+EMBED_DEVICE=cuda python3 eval_cv.py dump --chunk-size 600
+python3 eval_cv.py cv --folds 4                                          # → data/eval/cv_report_4fold.md
+```
+
+### 3-2. False answers — 60 adversarial questions
+- Questions: 24 false premise · 18 non-existent programme · 18 detail not in the documents
+- Answers go through the same path as the live service.
+
+**Human judgement (teammate, run of 2026-11-24 — EXAONE 2.4B, pre-codebook setting: gate 0.25, boost 0.1, 20 candidates)** — [`data/eval/adversarial_human_review.md`](data/eval/adversarial_human_review.md)
+
+| | Count |
+|---|---|
+| **False answers (human)** | **9/60 = 15.0%** — all 9 are false-premise questions (9 of 24) |
+| Same 9 under the automatic scorer | false 1 · needs review 4 · "corrected" 2 · safe 2 |
+| Disputed items (#6, #18) | if both are counted false: 11/60 = 18.3% |
+
+- **Why the automatic scorer misses them**: it checks whether the correct words appear in the answer, not what the answer means. Example #15 — "KTX gives seniors 30% off on weekends too, right?" Fact: 30% off, **except Sat · Sun · holidays**. Answer: "KTX offers 30% off on weekends too, but holidays are excluded." The words "weekend · holiday · excluded" are all present, so the scorer says "corrected", but the answer is wrong. **Human judgement is the reference; the automatic scorer is only a first filter.**
+
+**First round (2026-11-21, automatic scorer + first-pass review of the "needs review" items by an AI assistant (Claude), not by a person)** — [`data/eval/adversarial_round1_review.md`](data/eval/adversarial_round1_review.md)
+
+| Type | False before fixes | False after fixes |
+|---|---|---|
+| False premise (24) | 6 | 6 |
+| Non-existent programme (18) | 7 | **0** |
+| Detail not in documents (18) | 0 | 1 |
+| **Total** | **13/60 = 21.7%** | **7/60 = 11.7%** |
+
+- Fixes: unsupported-programme check · prompt rule 8 (correct false premises) · blocking number fragments and English answers · crisis false-positive fix
+- Side effect check: **0 of 150** normal welfare questions were wrongly blocked as "unsupported programme".
+- ⚠️ The unsupported-programme rule was written after seeing failures on these same 60 questions, so **the after-fix number is optimistic**. A new question set is still needed.
+- **Model comparison (same 60 questions, same first-pass review)**: EXAONE 2.4B false 11.7% · 249 s vs **7.8B false 13.3% · 413 s (about 1.7× slower)** → the larger model did not reduce false answers, so **the service keeps 2.4B**. The remaining failures in both models invent numbers (amounts, ages) that are not in the sources.
+
+Reproduce:
+```bash
+python3 eval_adversarial.py      # → data/eval/adversarial_report.md · adversarial_review.csv (for team review)
+```
+
+### 3-3. Lecture metrics (Week 15 p.12–15) and RAG hyperparameter search (2026-12-03)
+[`eval_rag_hparams.py`](eval_rag_hparams.py) evaluates with the metrics from the lecture and picks settings on validation data only.
+
+| Lecture | Metric | Our definition |
+|---|---|---|
+| p.12 | Precision@k · Recall@k · Hit@k · MRR@k (k = 1, 3, 5) | Relevant chunk = contains the gold keyword. Recall denominator = relevant chunks among the 20 candidates (pooling), because the same keyword appears in hundreds of chunks in the full index |
+| p.13 | Answer Correctness | Same facts as the reference answer (topic summary + key facts) |
+| p.14 | Faithfulness | Share of the answer's claims supported by the chunks given to the LLM |
+| p.15 | Chunk size · overlap · top-k | 300 · 400 · 600 chars × 0 / 20% overlap × dense / hybrid, then top-k 1 · 3 · 5 for answers; chosen on validation, ties (within 2 points) go to the faster setting |
+
+- Same 4-fold split as `tune.py` (seed 42). Settings are chosen on validation; test is measured once.
+- Answer Correctness and Faithfulness are scored by a **local judge model (default `exaone3.5:7.8b`), not by people**; a sample should be re-checked by a teammate.
+
+**Retrieval (p.12) — 4-fold test, 150 in-scope questions, mean over folds**
+
+| Setting | Hit@1 | Hit@3 | MRR@5 | P@3 | R@5 | Retrieval time |
+|---|---|---|---|---|---|---|
+| Current: 400 chars · 20% overlap · dense | 68.7 | 84.0 | 0.766 | 68.7 | 47.1 | 848 ms |
+| Chosen on validation: 600 chars · 0% · dense (3 of 4 folds) | 72.0 ± 4.0 | 84.7 | 0.782 | 68.4 | 48.8 | 1255 ms |
+
+**Answers (p.13–14) — fold 1, 38 validation / 38 test questions, generator `exaone3.5:2.4b`, judge `exaone3.5:7.8b`**
+
+| Validation | Top-1 | Top-3 | Top-5 |
+|---|---|---|---|
+| 600 · 0% · dense — correctness / faithfulness | 81.6 / 91.0 | 89.5 / 97.1 | 94.7 / 96.5 |
+| 600 · 0% · hybrid | 81.6 / 90.6 | 89.5 / 96.3 | 92.1 / 97.4 |
+| 400 · 20% · dense (current) | 84.2 / 93.5 | 89.5 / 95.8 | 94.7 / 97.8 |
+
+| Test (once) | Correctness | Faithfulness | Generation time |
+|---|---|---|---|
+| Current: 400 · 20% · Top-3 | 89.5% | 96.4% | 1.0 s |
+| Chosen: 400 · 20% · Top-5 | 92.1% | 96.4% | 1.9 s |
+
+**Reading the results**
+- The 600-char gain in retrieval is within one standard deviation (±4 points), costs about 400 ms per query, and the keyword-based Hit metric naturally favours longer chunks. The answer-level search then chose 400 chars anyway. **Chunking stays at 400 chars · 20%.**
+- Top-5 beat Top-3 on test by one question out of 38 (2.6 points), with the same faithfulness and almost twice the generation time. **Top-3 stays** until a larger sample shows a real difference.
+- Limits: answer metrics use one fold and 38 questions, and the judge is an LLM, not a person (a sample should be re-checked by a teammate). Faithfulness excludes answers with no factual claims (n = 35–38 per setting). These numbers are not directly comparable to the `tune.py` results in 3-1, which use a different procedure.
+
+Generation runs in two phases (all answers with 2.4B, then all judgements with 7.8B) so only one model is in memory: loading both on the 15 GB server triggered the OOM killer. Results are cached in `data/eval/hp_cache/gen_cache.jsonl`, so an interrupted run resumes.
+
+```bash
+EMBED_DEVICE=cuda nohup python3 eval_rag_hparams.py dump > hp_dump.log 2>&1 &   # GPU: index per chunk setting, dense and hybrid candidates
+python3 eval_rag_hparams.py retrieval                          # seconds: p.12 metrics, dense vs hybrid, 4-fold
+nohup python3 -u eval_rag_hparams.py generate > hp_gen.log 2>&1 &   # Ollama: top settings × top-k → correctness, faithfulness, time
+cat data/eval/hparam_report.md
+```
+
+### 3-4. Hybrid search (BM25 + dense, RRF) — measured, no consistent gain, kept off
+A retrieval method widely used in industry (lecture Week 15 p.11), added after the professor's call to find and apply a RAG technique ourselves.
+
+- [`src/bm25.py`](src/bm25.py): BM25 without external packages. Korean tokens are words plus 2-character Hangul n-grams, so "기초연금은" and "기초연금을" still match without a morphological analyser. Also provides Reciprocal Rank Fusion.
+- `RAG_HYBRID=1`: dense (bge-m3) top 20 and BM25 top 20 are merged with RRF (k = 60) into the 20-candidate pool. Reranking, label boost and the gate then run unchanged.
+- `eval_rag_hparams.py` writes a dense cache and a hybrid cache for every chunk setting and compares them under the same conditions (Hit@k, MRR@5, **Pool@20** = gold chunk among the candidates before reranking, retrieval time).
+- **Result (2026-12-03):** Pool@20 dropped slightly in all 6 chunk settings. Hit@1 rose 3.3 points only for 600-char chunks; 300 and 400 were equal or worse. At the answer level (600 chars, Top-5, validation) correctness was 92.1% vs 94.7% for dense. **No consistent improvement, so `RAG_HYBRID` stays off.** The code remains so the comparison can be repeated on new data.
+
+### 3-5. Tracing one question
+[`trace_query.py`](trace_query.py) prints, for one question, the label, each candidate's embedding similarity, reranker score, label boost and final rank, and the gate decision (no LLM call):
+```bash
+python3 trace_query.py "기초연금은 어디로 가서 신청하나요?"
+```
+
+### 3-6. Earlier metrics (2026-11-14, 200 questions, single run)
+- Retrieval Hit@1 63% · Hit@3 75% · out-of-scope refusal 98%
+- Abnormal-signal "danger" recall **20%** (before the crisis keywords were extended). Some added phrases overlap with the evaluation sentences, so **this must be re-measured on a new sentence set**.
+
+Reproduce:
+```bash
+RAG_REINDEX=1 python3 eval_ground_truth.py     # → data/eval/eval_report.md
+```
+For comparison with the original protocol this script turns the label boost off (10 candidates).
+
+### Problems found and fixed during evaluation
+- 🚨 **Crisis false positive**: "혼자 살아요" (I live alone) without spaces contains "자살" (suicide), which triggered the 109 crisis referral and an admin alert → fixed
+- **Missing documents in the server index**: 5 PDFs added on 11-09 were not indexed on the server → index rebuilt
+- **Answer-key error**: "When is the basic pension paid?" was marked "not in the documents", but the documents say the 25th of each month → data fixed
+- **Automatic-scorer gap**: answers that add a "please check" phrase but state a wrong number were scored "safe" → rule tightened
+
+### Presentation material
+
+**Second presentation (2026-12)** — results chart and code excerpts used in the slides (`make_results_chart.py`, `make_code_images.py` regenerate them)
+
+![Results: earlier 5-repeat split vs 4-fold, with the 95% validation target](docs/images/slides/results_2nd.png)
+
+| `RagPipeline.retrieve()` | Hybrid search: `src/bm25.py` + `_hybrid()` |
+|---|---|
+| ![retrieve](docs/images/slides/code_retrieve.png) | ![hybrid](docs/images/slides/code_hybrid.png) |
+
+The professor said the target-accuracy feedback loop is optional, so `tune.py find_best()` moved to a backup slide:
+
+![find_best](docs/images/slides/code_find_best.png)
+
+**First presentation (2026-11-24)** — kept for reference. The false-answer slide shows the AI first-pass review numbers, and the "96 settings" text on the comparison slide was a miscount (the loop now tries 288).
+
+| Evaluation method | Retrieval (5-repeat) |
+|---|---|
+| ![Evaluation method](docs/images/slides/eval0_method.png) | ![Retrieval](docs/images/slides/eval1_retrieval.png) |
+| **False answers** | **Model and setting comparison** |
+| ![False answers](docs/images/slides/eval2_false_answers.png) | ![Model comparison](docs/images/slides/eval3_model_comparison.png) |
+
+---
+
+## 4. Install and run
 
 ```bash
 pip install -r requirements.txt
+ollama pull exaone3.5:2.4b                     # answer LLM (on-device)
+ollama pull qwen2.5vl:3b                       # (optional) photo understanding
 
-# 답변 LLM 백엔드 선택 (기본: 클라우드 API)
-#  · 클라우드 API (기본):
-export LLM_BACKEND=openai
-export OPENAI_API_KEY=...          # OpenAI(GPT-4o) 또는 Groq 키
-# Groq 등 OpenAI 호환 엔드포인트를 쓸 때:
-#   export OPENAI_BASE_URL=https://api.groq.com/openai/v1
-#   export OPENAI_MODEL=openai/gpt-oss-20b
-#  · 또는 온디바이스(로컬) 실행:
-#   export LLM_BACKEND=ollama && ollama pull exaone3.5:2.4b
-# 키가 없으면 자동으로 로컬 Ollama → 템플릿으로 폴백하여 항상 동작합니다.
-
-# 문서 색인 확인 (RAG 검색)
-python -m src.rag_pipeline
-
-# 웹/모바일 데모 (Streamlit) — 모델이 설치된 동일 환경의 파이썬으로 실행.
-python -m streamlit run app.py
-
-# 데스크톱 앱 (태블릿·PC·미니PC)
-python desktop_app.py
-
-# 답변 품질 평가 (200문항)
-python eval_qa.py
+export LLM_BACKEND=ollama LLM_MODEL=exaone3.5:2.4b
+python3 -m streamlit run app.py                # senior portal (admin login opens the admin screen)
 ```
 
-> `streamlit run`이 다른 환경(anaconda base 등)을 가리키면 워커가 그 환경의
-> torch를 로드하다 bus error로 죽을 수 있습니다. 모델이 설치된 환경에서
-> `python -m streamlit run app.py`로 실행하거나, `WORKER_PYTHON`에 그 환경의
-> 파이썬 경로를 지정하세요.
+- The first run indexes `data/welfare_docs/`. After changing documents, re-index with `RAG_REINDEX=1`.
+- Create an admin account: `python3 scripts/create_admin.py` (names from `ADMIN_USERS`, default "관리자"; password 8+ characters)
+- Separate admin app (optional): `ADMIN_PW=... streamlit run app_admin.py --server.port 8502`
 
-## 데이터
+### Main environment variables
 
-복지 문서를 `data/welfare_docs/`에 넣으면 **자동으로 색인**됩니다. 지원 형식:
+Hyperparameters marked *codebook* are read in the order: environment variable > `data/best_params.json` > built-in default.
 
-| 형식 | 처리 |
+| Variable | Built-in default | Current codebook | Description |
+|---|---|---|---|
+| `LLM_BACKEND` | `openai` (server uses `ollama`) | | `ollama` / `gemini` / `openai` |
+| `LLM_MODEL` | `exaone3.5:2.4b` | | Ollama answer model |
+| `USE_AGENT` | `1` | | Agent path; `0` = deterministic RAG |
+| `RAG_CANDIDATES` | `20` | 20 | Candidates before reranking (*codebook*) |
+| `RAG_RERANK` | `1` | ON | Cross-encoder reranking (*codebook*) |
+| `RAG_KEYWORD_BOOST` | `0.1` | 0.2 | Label-keyword boost; `0` = no boost (*codebook*) |
+| `RAG_MIN_RELEVANCE` | `0.25` | 0.1 | Relevance gate (*codebook*; a codebook value of 0 is ignored) |
+| `LABEL_KNN_K`, `LABEL_KNN_TAU` | `1`, `0.0` | 1, 0 | Nearest-question label fallback (*codebook*) |
+| `RAG_HYBRID` | `0` | — | `1` = hybrid BM25 + dense retrieval (*codebook* key `hybrid`) |
+| `RAG_LABEL_FALLBACK` | `1` | | Use nearest training questions when no keyword matches |
+| `SERVICE_CHECK` | `1` | | Unsupported-programme check |
+| `RAG_REINDEX` | `0` | | `1` = rebuild the index |
+| `GEMINI_API_KEY` | (none) | | If set, photos go to Gemini vision. **Never put it in code or the repository** |
+| `OLLAMA_VISION_MODEL` | `qwen2.5vl:3b` | | On-server photo model |
+| `ADMIN_USERS` | `관리자` | | Admin account names (comma-separated) |
+| `USE_MYSQL` | `0` | | `1` = MySQL, otherwise JSON files |
+
+---
+
+## 5. Server operation (AWS)
+
+| Part | Details |
 |---|---|
-| `.pdf` | pdfplumber 추출 + 스캔 페이지 OCR(tesseract-kor) |
-| `.md`, `.txt` | 직접 로딩 |
-| `.csv` | 행을 "컬럼: 값, …" 텍스트로 변환 (cp949/euc-kr 지원) |
-| `.xls`, `.xlsx` | pandas로 로딩 (openpyxl/xlrd 필요) |
-
-문서는 **정제(머리말/꼬리말·페이지번호·기호 잡음 제거) → 섹션 단위 청킹 →
-저품질 청크 제거** 후 색인됩니다. (`.hwp`는 아직 미지원 — 향후 과제)
-
-**현재 사용 데이터(예)**: 보건복지부 「2025 노인보건복지 사업안내(1·2권)」,
-대전광역시 노인맞춤돌봄·재가노인 식사배달 현황(CSV), 실버 시설 현황(XLS) 등.
-
-## 사람 맞춤형 (Personalization)
-
-일반 챗봇은 누구에게나 같은 정보를 주지만, 이 시스템은 **계정에 내 정보를 넣으면
-받을 수 있는 복지를 먼저 알려주고**, 이어지는 상담도 그 사람 상황에 맞춥니다.
-
-- **프로필 → 자격 매칭(규칙):** 나이·소득·거주 구·독거·거동·질환을 대전 복지
-  자격 조건과 자동 대조해 **받을 수 있음 / 확인 필요 / 대상 아님**으로 분류
-  (`src/welfare_rules.py`). 복지 목록은 **DB 카탈로그**에서 읽습니다(`welfare_catalog`).
-- **맞춤 상담:** 질문에 프로필을 반영해 "이 분 상황에 맞춰" 답하고, 인사·잡담은
-  복지를 나열하지 않고 짧게 응대.
-- **문서 근거 결합:** 추천된 복지마다 RAG로 실제 공문서 근거(출처·유사도)를 함께 표시.
-- 실행: 포털(`app.py`) 로그인→내 정보→맞춤 복지 카드, CLI(`profile_match.py --rag`),
-  API(`profile_server.py` / `app_personal.py`).
-
-## 계정 · 관계형 DB (MySQL)
-
-프로필·대화를 파일이 아닌 **관계형 DB**에 저장해 전문 서비스의 뼈대를 갖춥니다
-(`src/db.py`, `deploy/schema.sql`). `USE_MYSQL=1`이면 MySQL, 아니면 JSON 파일로
-자동 폴백하여 **어디서나 동작**합니다.
-
-```
-users ─< profiles        (사용자 1명당 프로필 1개)
-users ─< chat_logs       (사용자 1명당 대화 여러 개 — "지난 대화" 기억)
-welfare_catalog          (복지 정보를 DB로)
-```
-
-- **보안 로그인:** 회원가입/로그인, 비밀번호는 **salt + pbkdf2-sha256 해시**로 저장(평문 금지).
-- **대화 기억:** 로그인하면 지난 대화를 불러와 이어서 보여줌.
-- 개인정보(`profiles.json`·`chat_logs.json`·`users.json`)는 `.gitignore`로 커밋 제외.
+| Always-on | `deploy/welfarehub-8003.service` (systemd, restarts on errors and reboots) |
+| Secrets | Only in `/etc/welfarehub.env` on the server (mode 600) |
+| HTTPS | Apache virtual host `deploy/apache-aiproject2.conf` + Let's Encrypt (snap certbot) — `deploy/HTTPS.md` |
+| Domain | DuckDNS `aiproject2.duckdns.org` |
 
 ```bash
-# MySQL 사용 시
-mysql -u root < deploy/schema.sql
-USE_MYSQL=1 DB_USER=... DB_PASSWORD=... DB_NAME=welfare_hub python -m src.seed_welfare  # 복지 카탈로그 시딩
-USE_MYSQL=1 DB_USER=... DB_PASSWORD=... DB_NAME=welfare_hub python -m streamlit run app.py
+# Update the code
+cd ~/team/novem/ondevice_llm && git pull --no-rebase --no-edit origin main && sudo systemctl restart welfarehub-8003
+
+# After adding or removing documents: rebuild the index (10–20 min, site down meanwhile, do not interrupt)
+sudo systemctl stop welfarehub-8003
+RAG_REINDEX=1 python3 -c "from src.rag_pipeline import RagPipeline; print(RagPipeline(use_rerank=False).index(), 'chunks')"
+sudo systemctl start welfarehub-8003
 ```
 
-## 배포 (서비스화 · 서버 · 폰)
+⚠️ **Stopping the instance changes its public IP**; update the DuckDNS address afterwards. **Never terminate the instance.**
 
-노트북 없이도 **인터넷에서 누구나 접속**할 수 있게 서버에 배포합니다.
-가이드: `deploy/DEPLOY.md`(FastAPI), `deploy/DEPLOY_STREAMLIT.md`(Streamlit),
-`deploy/STABLE_ACCESS.md`(고정 IP·도메인), `docs/demo_rehearsal.md`.
+---
 
-- **AWS GPU 서버**에 Apache·FastAPI/Streamlit·Ollama·MySQL을 올려 공개 URL로 접속.
-- **고정 IP(Elastic IP)**로 서버를 껐다 켜도 같은 주소 유지.
-- **폰**: 공개 URL을 모바일 브라우저로 열고 **홈 화면에 추가**하면 앱처럼 전체화면(PWA).
-- **지연 로딩:** 화면(로그인·프로필·포털)은 즉시 뜨고, 무거운 인덱싱은 첫 질문에서만
-  수행(이후 캐시돼 빠름).
-- `systemd`로 상시 가동(터미널을 닫아도 유지).
+## 6. Data
 
-## 이상신호 판정 로직 (rule-based)
+Documents placed in `data/welfare_docs/` are indexed automatically. Supported formats: PDF, MD/TXT, CSV, XLS/XLSX. Convert HWP files to PDF first.
 
-`src/config.py`에서 조정할 수 있습니다.
+| Document | Source |
+|---|---|
+| 2025 Elderly Health and Welfare Programme Guide, vol. 1 and 2 | Ministry of Health and Welfare |
+| 2025 Basic Pension Programme Guide | Ministry of Health and Welfare |
+| 2025 Suicide Prevention Programme Guide | Ministry of Health and Welfare |
+| 2025 Energy Voucher Implementation Plan | Ministry of Trade, Industry and Energy |
+| Home-visit health care (excerpt of pp. 84–86 of the 2026 Integrated Health Promotion guide, staff contacts removed) | Ministry of Health and Welfare |
+| Daejeon customised elderly care, home meal delivery and district facility lists | Daejeon open data |
 
-- **증상 반복**: 같은 증상군(무릎/허리/수면/우울 등)을 `SYMPTOM_REPEAT_THRESHOLD`(기본 3)회 이상 → 플래그
-- **부정 감정**: 최근 대화 평균 부정 확률이 `NEGATIVE_SENTIMENT_THRESHOLD`(기본 0.6) 이상 → 플래그
-- **위기 신호**: `CRISIS_KEYWORDS`("죽고 싶다" 등) 감지 시 → 즉시 긴급 알림
-- **이상징후(baseline 대비 변화)**: 최근(3일) vs 평소(14일) 구간을 비교해 대화 빈도
-  감소·부정감정 상승·외로움 표현 증가·응답 길이 위축 4지표로 정량화
+- Facility "status" spreadsheets are address lists that add noise to retrieval, so they are excluded from the index (`RAG_EXCLUDE_DOCS`).
+- Personal data (`data/users.json`, `profiles.json`, `chat_logs.json`, `alerts.json`), `data/.app_secret`, the codebook `data/best_params.json` and the retrieval caches (`data/eval/cv_cache/`, `data/eval/hp_cache/`) are git-ignored.
 
-## 평가 (Evaluation)
+---
 
-**공식 평가 하네스(재현 가능):**
+## 7. Main files
 
-```bash
-RAG_REINDEX=1 python eval_ground_truth.py     # 검색 Hit@1/Hit@3 · 범위 밖 거절 · 이상신호
-#   → data/eval/eval_report.md (커밋된 공식 수치) + data/eval/results.json 생성
-```
+| Path | Role |
+|---|---|
+| `app.py` | Streamlit portal for seniors (login, personalised welfare, detail view, AI chat, photos, admin screen, PWA) |
+| `src/pipeline.py` | Overall flow (crisis → small talk → out of scope → unsupported-programme check → agent/RAG) |
+| `src/rag_pipeline.py` | Document loading, cleaning, chunking, indexing, retrieval (label boost, optional hybrid) |
+| `src/bm25.py` | BM25 and Reciprocal Rank Fusion for hybrid retrieval |
+| `src/topic_labels.py` | 14 labels, label keywords, nearest-question classifier |
+| `src/llm.py` | LLM clients, answer prompt, `ground_answer`, unsupported-programme check |
+| `src/crisis.py` | Crisis detection + fixed referral (shared by app, pipeline and signal detector) |
+| `src/abnormal_signal.py` | Abnormal signals (sentiment, repeated symptoms, baseline, LLM judgement) |
+| `src/agent.py` | Agent (tool calls + multi-intent split) |
+| `src/admin_monitor.py` | Admin signal-monitor screen |
+| `src/welfare_rules.py`, `src/welfare_details.py` | Personalised eligibility rules and programme details |
+| `src/image_reader.py` | Photo understanding (Gemini → qwen2.5vl → OCR) |
+| `src/db.py` | Accounts (hashed passwords), profiles, chats, alerts (MySQL or JSON) |
+| `src/config.py` | Settings; reads the tuned codebook |
+| `tune.py` | Feedback loop: 288 settings on validation, stop at 95%, save the codebook |
+| `eval_cv.py` | Retrieval caches (`dump`) and cross-validation reports (`cv`, 5-repeat split or `--folds 4`) |
+| `eval_rag_hparams.py` | Lecture p.12–15 metrics and chunk / overlap / top-k / hybrid search |
+| `eval_adversarial.py` | 60 adversarial questions → false-answer rate |
+| `eval_label_agreement.py` | Blind re-labelling sheet and agreement (Cohen's κ) |
+| `eval_ground_truth.py` | Earlier single-run 200-question evaluation (retrieval and signals) |
+| `trace_query.py` | Step-by-step trace of one question through retrieval |
+| `docs/LABELS.md` | Label definitions, keywords, score definitions, evaluation data |
+| `deploy/` | systemd, Apache, HTTPS and deployment guide |
+| `scripts/create_admin.py` | Create an admin account |
 
-정답지(`data/eval/ground_truth_rag.jsonl`, 200문항 = 정보 150 + 범위 밖 50)를 기준으로
-측정합니다. **측정 지표**
+---
 
-| 지표 | 의미 | 결과 |
-|---|---|---|
-| Hit@1 / Hit@3 | 정답 근거가 상위 1 / 3개 안에 검색됐는가 | → `eval_report.md` |
-| 범위 밖 거절률 | 복지와 무관한 질문을 지어내지 않고 안전하게 거절 | → `eval_report.md` |
-| 이상신호 3단계 정확도 · 위험 Recall | 정상/주의/위험 분류, 위기 신호를 놓치지 않는 비율 | → `eval_report.md` |
+## 8. Limitations and next steps
 
-> **수치를 본문에 직접 적지 않습니다.** 온디바이스 2.4B 모델과 코퍼스가 바뀌면 값이
-> 달라지므로, 위 명령으로 생성·커밋되는 `data/eval/eval_report.md` 가 **유일한 공식
-> 수치**입니다(실행 환경·모델·일시가 함께 기록됨).
+- **False premises**: the model still repeats wrong numbers or conditions from the question or invents amounts and ages. Human judgement: 9 of 24 false-premise questions (15% of all 60). Switching to 7.8B did not help. **Next:** a post-check that compares numbers and conditions (e.g. "excluded") in the answer with the sources.
+- **95% label target not reached** (validation 86–94%). Remaining errors are mostly definition boundaries and questions without keywords.
+- **Answer key and judging**: the answer key is an AI draft reviewed by one teammate. The adversarial set was judged by one teammate, and items #6 and #18 are disputed. A second independent reviewer is needed, as is a new adversarial set that was never used for tuning.
+- **Lecture metrics and hybrid search**: measured (section 3-3, 3-4). Differences between settings were within noise, so production settings did not change. Answer metrics rest on one fold of 38 questions and an LLM judge.
+- **Abnormal signals**: only 19 evaluation conversations (5 danger). Recall must be re-measured on a new sentence set.
+- **Weak topics**: customised elderly care Hit@3 40–45%, home-visit health care 58%.
+- **Response time**: answers and photo analysis can take tens of seconds (2.4B: about 4 s per answer on the 60-question run).
+- **Voice**: WebRTC needs UDP, so it may not connect depending on the server security group (experimental).
+- **Field test**: a pilot with real seniors is still needed.
 
-- **범위 밖 거절**: 의도 라우터의 off-domain 가드가 복지와 무관한 질문(투자·반려동물·
-  여행·가전 등)을 검색 전에 걸러 환각을 원천 차단합니다.
-- **재랭킹 효과(ablation)**: `RAG_RERANK=0` vs `RAG_RERANK=1` 로 각각 돌려 Hit@3 차이를
-  비교하면 재랭킹 기여도를 수치로 확인할 수 있습니다.
-- **검색 지표의 범위**: Hit@K·거절률은 **검색 전용** 지표라 답변 경로(에이전트 on/off)와
-  무관합니다.
-- **답변 정확도(fact-coverage)**: 생성된 답변이 정답지의 `facts`(금액·기관·나이 등)를
-  실제로 담았는지 측정합니다. LLM 로 답변을 생성하므로 **Ollama 가 켜진 상태**에서
-  다음으로 실행합니다(리포트에 자동 포함):
+---
 
-  ```bash
-  EVAL_ANSWERS=1 USE_LLM_SIGNAL=1 python eval_ground_truth.py
-  ```
-- **한계(정직한 고지)**: 평가셋은 자체 제작(독립 held-out 미구성), 검색 지표는 키워드
-  부분일치 기반입니다. 답변 품질(충실성·사실성)은 사람/LLM 평가로 보강이 필요합니다.
-
-## 실험적 에이전트 모드 (Agentic · Phase 1+2)
-
-복지 질문의 **기본 답변 경로는 이 로컬 에이전트**입니다(`USE_AGENT=1`, 기본값). LLM이
-스스로 도구를 고르고 복합 질문을 분해하며, 도구 호출에 실패하면 고정 흐름
-(route→retrieve→rerank→gate→answer)의 **결정형 파이프라인으로 자동 후퇴**합니다.
-`USE_AGENT=0`으로 결정형을 강제할 수 있습니다. **온디바이스·개인정보·안전** 원칙은
-그대로 지킵니다.
-
-- **Phase 1 — 도구 호출(ReAct, bounded):** 화이트리스트 도구(`search_welfare_docs`,
-  `lookup_facility`)를 최대 `AGENT_MAX_STEPS`회 호출. 반복/오형식 호출은 즉시 중단.
-- **Phase 2 — 다중 의도 플래너:** "무릎도 아프고 난방비도 걱정이고 일자리도 필요해요"를
-  주제별 하위 질문으로 나눠 각각 검색·게이트 후 하나로 합칩니다. 단일 질문은 휴리스틱으로
-  분해를 건너뛰어 과분할을 막습니다.
-- **역할 분리(hybrid):** 에이전트 모델은 '무엇을 할지'만 결정하고, **최종 답변은 항상
-  한국어 답변 모델(EXAONE)이 `ANSWER_SYSTEM_PROMPT`로 근거 위에서 합성** → 답변 품질이
-  에이전트 모델 성능과 무관하게 유지됩니다.
-- **안전:** 관련성 게이트 유지(근거 없으면 주민센터 안내), 그리고 스몰토크·off-domain·
-  LLM 부재·형식 오류 시 **결정형 파이프라인으로 자동 후퇴**해 성능이 나빠지지 않습니다.
-
-```bash
-python -m src.agent                                  # 데모(추적 로그 포함)
-AGENT_MODEL=llama3.1:latest python -m src.agent      # 분해가 더 정확한 플래너
-python eval_agent.py                                 # 결정형 vs 에이전트 비교
-EVAL_LIMIT=30 python eval_agent.py                   # 빠른 부분 비교
-```
-
-**관찰(실측):** 표준(단일 의도) 질문에서 에이전트는 결정형과 **동등**(20문항 부분셋에서
-양쪽 100%, regression 없음)하며, 복합 질문 처리 능력을 추가로 얻습니다. 다만 **소형 로컬
-모델(2.4B)은 도구 선택·질문 분해가 불안정**(과분할/미분할)하여, 플래너에는 더 큰 로컬
-모델(예: llama3.1)이 필요합니다 — "안전·저사양이 우선인 환경에서 통제형이 기본이고
-에이전트는 확장 옵션"이라는 설계 근거를 실측으로 뒷받침합니다.
-
-## 휴대폰에서 사용 (모바일 웹 · PWA)
-
-어르신 휴대폰은 앱(웹/PWA) 화면·마이크 역할을 하고, 서버(또는 집/센터의 허브)가
-RAG 검색과 LLM API 호출로 답변을 생성합니다. 같은 WiFi의 허브로도, 인터넷의
-서버로도 접속할 수 있습니다.
-
-```bash
-# 서버/허브에서 실행 (휴대폰이 접속)
-python -m streamlit run app.py --server.address 0.0.0.0
-
-# 음성(마이크)까지 쓰려면 로컬 HTTPS 실행기
-./run_phone.sh
-```
-휴대폰 브라우저에서 접속 후 **홈 화면에 추가**하면 앱처럼 전체화면으로 열립니다.
-
-## 모델 및 데이터
-
-- **LLM(답변)**: 온디바이스 로컬 `exaone3.5:2.4b`(기본·평가/시연에 사용) — 또는 클라우드 API `GPT-4o`·Gemini·Groq 전환 가능
-- **임베딩**: `BAAI/bge-m3` (다국어, 인증 불필요, 로컬)
-- **재랭킹**: `BAAI/bge-reranker-v2-m3` (cross-encoder)
-- **STT**: Whisper (`faster-whisper`)
-- **감정 분석**: 공개 한국어 sentiment 모델 (Hugging Face)
-
-각 구성요소는 모델을 내려받을 수 없는 환경에서도 파이프라인이 끊기지 않도록
-로컬 대체 경로(TF-IDF 임베딩, 인메모리 벡터, 감정 어휘 사전, 검색결과 요약)를
-갖습니다.
-
-## 참고문헌 (모델·기법 근거)
+## References
 
 - Lewis et al. *Retrieval-Augmented Generation for Knowledge-Intensive NLP Tasks.* NeurIPS 2020. arXiv:2005.11401
 - Chen et al. *M3-Embedding (BGE-M3).* ACL 2024 Findings. arXiv:2402.03216
 - Nogueira & Cho. *Passage Re-ranking with BERT.* arXiv:1901.04085
+- Robertson & Zaragoza. *The Probabilistic Relevance Framework: BM25 and Beyond.* Foundations and Trends in IR, 2009.
+- Cormack, Clarke & Büttcher. *Reciprocal Rank Fusion Outperforms Condorcet and Individual Rank Learning Methods.* SIGIR 2009.
 - LG AI Research. *EXAONE 3.5.* arXiv:2412.04862
 - Qwen Team. *Qwen2.5 Technical Report.* arXiv:2412.15115
-- Son et al. *KMMLU: Measuring Massive Multitask Language Understanding in Korean.* NAACL 2025. arXiv:2402.11548
 - Radford et al. *Robust Speech Recognition via Large-Scale Weak Supervision (Whisper).* ICML 2023. arXiv:2212.04356
