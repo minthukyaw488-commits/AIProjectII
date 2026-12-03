@@ -428,6 +428,7 @@ class RagPipeline:
         self._collection = self._init_chroma()
         self.use_rerank = use_rerank
         self._reranker = None            # loaded lazily on first retrieve
+        self._bm25 = None                # 하이브리드 검색용 BM25 (처음 쓸 때 색인에서 만든다)
         self.last_label = None           # 마지막 retrieve() 의 질문 라벨(설명·로그용)
         self.index_stats: dict = {}      # per-file breakdown set by index()
 
@@ -558,6 +559,32 @@ class RagPipeline:
             return out
         return self._collection.query(q_emb, n)
 
+    # -- 하이브리드 검색(src/bm25.py) ----------------------------------------
+    def _hybrid(self, question: str, dense: List[Retrieved], pool: int) -> List[Retrieved]:
+        """dense 후보 + BM25 후보를 RRF 로 합쳐 후보 pool 개를 만든다(이후 재정렬은 그대로).
+        BM25 로만 들어온 조각의 score 는 임베딩 점수가 없어 0.0 — 재정렬기가 있으면 덮어쓴다."""
+        if self.backend != "chroma":
+            return dense
+        if self._bm25 is None:
+            from .bm25 import BM25
+            got = self._collection.get(include=["documents", "metadatas"])
+            self._bm25 = (BM25().fit(got["documents"]), got["documents"], got["metadatas"])
+        from .bm25 import rrf
+        bm, docs, metas = self._bm25
+        by_text = {c.text: c for c in dense}
+        hits = bm.search(question, pool)
+        sparse = [docs[i] for i, _s in hits]
+        where = {docs[i]: i for i, _s in hits}
+        out = []
+        for text in rrf([[c.text for c in dense], sparse], k=60, n=pool):
+            if text in by_text:
+                out.append(by_text[text])
+            else:
+                m = metas[where[text]] or {}
+                out.append(Retrieved(text=text, source=m.get("source", "?"), score=0.0,
+                                     page=m.get("page"), date=m.get("date", "")))
+        return out
+
     # -- 질문 라벨(src/topic_labels.py) -----------------------------------
     _label_fallback = None          # 프로세스당 1회 학습(학습 질문 유사도 분류기)
 
@@ -594,6 +621,8 @@ class RagPipeline:
         pool = max(top_k, config.RAG_CANDIDATES) if (self.use_rerank or
                                                      config.RAG_KEYWORD_BOOST > 0) else top_k
         candidates = self._vector_search(question, pool)
+        if config.RAG_HYBRID:
+            candidates = self._hybrid(question, candidates, pool)
         if not candidates:
             return []
         scores = [c.score for c in candidates]

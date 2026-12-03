@@ -63,6 +63,9 @@ RERANK_MODEL = "BAAI/bge-reranker-v2-m3"   # multilingual (Korean), no auth
 # 10 → 20: 50/25/25×5회 검증(eval_cv.py, data/eval/cv_report.md)에서 5번 중 4번 20이 선택됨.
 RAG_CANDIDATES = int(_tuned("RAG_CANDIDATES", "pool", 20))  # candidates fetched by embedding before reranking
 RAG_USE_RERANK = str(_tuned("RAG_RERANK", "rerank", True)) not in ("0", "False", "false")   # set RAG_RERANK=0 to disable
+# 하이브리드 검색(src/bm25.py): BM25 + dense 후보를 RRF 로 합친 뒤 재정렬. eval_rag_hparams.py 로
+# dense 만과 같은 4-fold 에서 비교한 뒤에 켠다(기본 꺼짐). 켜기: RAG_HYBRID=1 또는 코드북 "hybrid": true
+RAG_HYBRID = str(_tuned("RAG_HYBRID", "hybrid", False)) in ("1", "True", "true")
 
 # --- Label keyword boost (src/topic_labels.py) -----------------------------
 # 질문을 14개 라벨 중 하나로 분류하고, 그 라벨의 키워드를 담은 조각에 순위 가점 w 를 준다.
