@@ -357,29 +357,83 @@ def _gen_cache_load() -> dict:
     return _GEN_DONE
 
 
-def _gen_eval(rows, prepped, key, topk, cb, gen_model, judge_model, log):
-    correct, faith, times, fails = [], [], [], 0
+def _unload(model):
+    """Ollama 에서 모델을 내림(keep_alive=0). RAM 15GB·swap 없음 → 2.4B 와 7.8B 를 동시에 올리면 OOM."""
+    from src import config
+    req = urllib.request.Request(f"{config.OLLAMA_HOST.rstrip('/')}/api/generate",
+                                 data=json.dumps({"model": model, "keep_alive": 0}).encode(),
+                                 headers={"Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=60) as resp:
+            resp.read()
+    except Exception:
+        pass
+
+
+def _cache_put(k, v):
+    _gen_cache_load()[k] = v
+    with GEN_CACHE.open("a", encoding="utf-8") as f:
+        f.write(json.dumps({"k": k, **v}, ensure_ascii=False) + "\n")
+
+
+def _gen_eval_many(jobs, cb, gen_model, judge_model, log):
+    """jobs = [(prepped, key, topk)]. 1단계: 생성 모델로 전부 답변 → 내림. 2단계: 판정 모델로 전부 채점 → 내림.
+    모델을 한 번에 하나만 메모리에 두고, 결과는 gen_cache.jsonl 에 한 줄씩 저장(끊겨도 이어서 실행)."""
     done = _gen_cache_load()
-    for (r, _lab, flags) in prepped:
-        ck = json.dumps([gen_model, judge_model, list(key), topk, r["q"]], ensure_ascii=False)
-        if ck in done:                                     # 이전 실행에서 이미 생성·판정한 문항 → 이어서 하기
-            ans, ok, claims, t = (done[ck][f] for f in ("answer", "correct", "claims", "sec"))
-        else:
-            ans, ctx, t = _answer(r, flags, cb, topk, gen_model)
-            ok, claims = _judge(r, ans, ctx, judge_model) if ctx else (False, [])
-            done[ck] = {"answer": ans, "correct": ok, "claims": claims, "sec": t}
-            with GEN_CACHE.open("a", encoding="utf-8") as f:
-                f.write(json.dumps({"k": ck, **done[ck]}, ensure_ascii=False) + "\n")
-        if claims is None:
-            fails += 1
-        elif claims:
-            faith.append(sum(bool(c.get("supported")) for c in claims) / len(claims))
-        correct.append(ok)
-        times.append(t)
-        log.append({"setting": [key[0], key[1], key[2], topk], "q": r["q"], "answer": ans, "correct": ok,
-                    "claims": claims, "sec": round(t, 2)})
-    return {"answer_correctness": st.mean(correct), "faithfulness": st.mean(faith) if faith else 0.0,
-            "n_faith": len(faith), "judge_fail": fails, "gen_sec": st.mean(times), "n": len(correct)}
+    ak = lambda key, topk, q: json.dumps(["ans", gen_model, list(key), topk, q], ensure_ascii=False)
+    jk = lambda a: json.dumps(["judge", judge_model, a], ensure_ascii=False)
+
+    todo = sum(ak(key, k, r["q"]) not in done for p, key, k in jobs for r, _, _ in p)
+    if todo:
+        _unload(judge_model)
+        print(f"  [1단계] 답변 생성 {todo}개 ({gen_model})", flush=True)
+    for prepped, key, topk in jobs:
+        for r, _lab, flags in prepped:
+            a = ak(key, topk, r["q"])
+            if a not in done:
+                ans, ctx, t = _answer(r, flags, cb, topk, gen_model)
+                _cache_put(a, {"answer": ans, "ctx": ctx, "sec": t})
+                n_new = getattr(_gen_eval_many, "_n", 0) + 1
+                _gen_eval_many._n = n_new
+                if n_new % 25 == 0:
+                    print(f"    답변 {n_new}개 완료", flush=True)
+
+    todo = sum(jk(ak(key, k, r["q"])) not in done and bool(done[ak(key, k, r["q"])]["ctx"])
+               for p, key, k in jobs for r, _, _ in p)
+    if todo:
+        _unload(gen_model)
+        print(f"  [2단계] 판정 {todo}개 ({judge_model})", flush=True)
+    out = []
+    for prepped, key, topk in jobs:
+        correct, faith, times, fails = [], [], [], 0
+        for r, _lab, _flags in prepped:
+            a = ak(key, topk, r["q"])
+            d = done[a]
+            j = jk(a)
+            if not d["ctx"]:                                # 게이트에서 거절 → 판정 없이 오답
+                ok, claims = False, []
+            elif j in done:
+                ok, claims = done[j]["correct"], done[j]["claims"]
+            else:
+                ok, claims = _judge(r, d["answer"], d["ctx"], judge_model)
+                _cache_put(j, {"correct": ok, "claims": claims})
+                n_new = getattr(_gen_eval_many, "_j", 0) + 1
+                _gen_eval_many._j = n_new
+                if n_new % 25 == 0:
+                    print(f"    판정 {n_new}개 완료", flush=True)
+            if claims is None:
+                fails += 1
+            elif claims:
+                faith.append(sum(bool(c.get("supported")) for c in claims) / len(claims))
+            correct.append(ok)
+            times.append(d["sec"])
+            log.append({"setting": [key[0], key[1], key[2], topk], "q": r["q"], "answer": d["answer"],
+                        "correct": ok, "claims": claims, "sec": round(d["sec"], 2)})
+        out.append({"answer_correctness": st.mean(correct), "faithfulness": st.mean(faith) if faith else 0.0,
+                    "n_faith": len(faith), "judge_fail": fails, "gen_sec": st.mean(times), "n": len(correct)})
+    if todo:
+        _unload(judge_model)
+    return out
 
 
 def cmd_generate(args):
@@ -406,13 +460,14 @@ def cmd_generate(args):
     print(f"[generate] 생성 {gen_model} · 판정 {args.judge} · fold {args.fold + 1} · 검증 {len(va)} / 테스트 {len(te)}문항")
     print(f"           후보: {[_name(k) for k in keys]} × Top-k {TOPKS}")
     log, val = [], {}
+    jobs = []
     for key in keys:
         pv = E._prep([per[key][q] for q in va], fb, cb["tau"])
-        for k in TOPKS:
-            m = _gen_eval(None, pv, key, k, cb, gen_model, args.judge, log)
-            val[(key, k)] = m
-            print(f"  검증  {_name(key)} · Top-{k}:  정확도 {m['answer_correctness']:.1%}  "
-                  f"충실도 {m['faithfulness']:.1%} (n={m['n_faith']})  생성 {m['gen_sec']:.1f}s")
+        jobs += [(pv, key, k) for k in TOPKS]
+    for (_pv, key, k), m in zip(jobs, _gen_eval_many(jobs, cb, gen_model, args.judge, log)):
+        val[(key, k)] = m
+        print(f"  검증  {_name(key)} · Top-{k}:  정확도 {m['answer_correctness']:.1%}  "
+              f"충실도 {m['faithfulness']:.1%} (n={m['n_faith']})  생성 {m['gen_sec']:.1f}s")
     obj = {s: (m["answer_correctness"] + m["faithfulness"]) / 2 for s, m in val.items()}
     best_obj = max(obj.values())
     near = [s for s in obj if obj[s] >= best_obj - args.tol]               # 차이가 작으면 더 빠른 쪽
@@ -421,12 +476,10 @@ def cmd_generate(args):
           f"(정확도+충실도 평균 {obj[chosen]:.1%}, 최고와 {args.tol:.0%}p 이내 중 가장 빠름)")
     test = {}
     cur_s = (CURRENT, 3)
-    for s in dict.fromkeys([chosen, cur_s]):
-        if s[0] not in per:
-            continue
-        pt = E._prep([per[s[0]][q] for q in te], fb, cb["tau"])
-        test[s] = _gen_eval(None, pt, s[0], s[1], cb, gen_model, args.judge, log)
-        m = test[s]
+    sets = [s for s in dict.fromkeys([chosen, cur_s]) if s[0] in per]
+    tjobs = [(E._prep([per[s[0]][q] for q in te], fb, cb["tau"]), s[0], s[1]) for s in sets]
+    for s, m in zip(sets, _gen_eval_many(tjobs, cb, gen_model, args.judge, log)):
+        test[s] = m
         tag = "선택 설정" if s == chosen else "현재 운영"
         print(f"  테스트 [{tag}] {_name(s[0])} · Top-{s[1]}:  정확도 {m['answer_correctness']:.1%}  "
               f"충실도 {m['faithfulness']:.1%}  생성 {m['gen_sec']:.1f}s  판정실패 {m['judge_fail']}")
