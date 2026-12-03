@@ -38,3 +38,6 @@ data/.app_secret
 # 피드백 루프 코드북 — 서버에서 tune.py 로 생성(서버마다 다를 수 있음)
 data/best_params.json
 data/pw_requests.json
+# 검색 후보 캐시(서버에서 생성, 수십 MB) — 커밋하지 않음
+data/eval/cv_cache/
+data/eval/hp_cache/
