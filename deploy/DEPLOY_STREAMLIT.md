@@ -1,11 +1,10 @@
 # Streamlit 포털(app.py) 서버 배포 — 음성 orb·카테고리·맞춤상담 그대로
 
-FastAPI 통합 앱(app_personal.py) 대신, **Streamlit 포털 app.py 자체**를 서버에
+**Streamlit 포털 app.py** 를 서버에
 올려 지금 Mac 에서 보는 디자인(음성 orb · 복지 서비스 바로가기 · 맞춤 상담)을
 그대로 보여준다.
 
 > 포트는 **8003** 사용(보안 그룹 8001-8003 에 이미 열려 있음).
-> app_personal(8001) 과 동시에 띄울 수 있다.
 
 ---
 
@@ -80,7 +79,7 @@ pkill -f "streamlit run app.py"
 # 다시 5번 실행
 ```
 
-## systemd 로 상시 실행 (발표 필수)
+## systemd 로 상시 실행
 SSH 를 닫거나 앱이 죽어도, 서버를 재부팅해도 앱이 **자동으로 다시 켜지게** 한다.
 유닛 파일: `deploy/welfarehub-8003.service` (계정 ubuntu · 폴더 `~/team/novem/ondevice_llm` · 포트 8003).
 
@@ -118,7 +117,7 @@ sudo systemctl restart welfarehub-8003
 키를 빼려면 `sudo rm /etc/welfarehub.env && sudo systemctl restart welfarehub-8003`
 (키가 없으면 사진은 서버 안 qwen2.5vl 이 읽는다).
 
-**발표 당일 아침 체크:** `systemctl status welfarehub-8003` · `ollama list` · 휴대폰으로 접속해 질문 1개.
+**점검:** `systemctl status welfarehub-8003` · `ollama list` · 휴대폰으로 접속해 질문 1개.
 
 ---
 

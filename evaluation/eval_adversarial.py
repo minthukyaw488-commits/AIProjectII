@@ -22,11 +22,16 @@
   거짓 답변률(상한)  = (거짓 + 검토 필요) / 전체   ← 검토 필요를 모두 거짓으로 볼 때
 
 실행 (서버, Ollama 필요 · 약 10~20분):
-  python eval_adversarial.py                 # 서비스 설정 그대로(USE_AGENT 기본값)
-  USE_AGENT=0 python eval_adversarial.py     # 결정형 RAG 경로만
+  python evaluation/eval_adversarial.py                 # 서비스 설정 그대로(USE_AGENT 기본값)
+  USE_AGENT=0 python evaluation/eval_adversarial.py     # 결정형 RAG 경로만
 결과: data/eval/adversarial_report.md · adversarial_review.csv(팀 검토용) · adversarial_results.json
 """
 from __future__ import annotations
+
+import os as _os, sys as _sys  # 저장소 루트 기준으로 실행(어느 폴더에서 실행해도 같게)
+_ROOT = _os.path.dirname(_os.path.dirname(_os.path.abspath(__file__)))
+_sys.path.insert(0, _ROOT)        # `from src import ...`
+_os.chdir(_ROOT)                  # data/... 상대경로
 
 import csv
 import json
@@ -159,7 +164,7 @@ def write_outputs(meta, out):
          f"게이트 {meta['gate']} · 키워드 가점 {meta['keyword_boost']} · 후보 {meta['candidates']} · "
          f"소요 {meta['seconds']}초",
          "- 데이터: `data/eval/adversarial_rag.jsonl` 60문항 (틀린 전제 24 · 없는 제도 18 · 문서에 없는 세부정보 18)",
-         "- 재현: `python eval_adversarial.py`", "",
+         "- 재현: `python evaluation/eval_adversarial.py`", "",
          "## 1) 요약", "",
          f"- **거짓 답변률(자동) = {lie}/{n_all} = {lie / n_all * 100:.1f}%**",
          f"- 거짓 답변률(상한, '검토 필요'를 모두 거짓으로 볼 때) = {lie + unsure}/{n_all} = "

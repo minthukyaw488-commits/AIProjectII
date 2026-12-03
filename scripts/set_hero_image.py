@@ -2,7 +2,7 @@
 Set the home hero background image.
 
 Usage:
-    python set_hero_image.py /path/to/your/photo.png
+    python scripts/set_hero_image.py /path/to/your/photo.png
 
 Takes any image, crops it to the hero banner shape (wide + short) and saves it
 to assets/hero_bg.png, which app.py picks up automatically (embedded locally as
@@ -11,7 +11,7 @@ a data URI - nothing is uploaded anywhere). Re-run any time to change the photo.
 import sys
 from pathlib import Path
 
-TARGET = Path(__file__).resolve().parent / "assets" / "hero_bg.png"
+TARGET = Path(__file__).resolve().parents[1] / "assets" / "hero_bg.png"
 # Wide, short banner. The CSS overlays a navy gradient for text legibility, so
 # a fairly large image is fine; we cap the size to keep the page lightweight.
 OUT_W, OUT_H = 1600, 520
@@ -19,7 +19,7 @@ OUT_W, OUT_H = 1600, 520
 
 def main():
     if len(sys.argv) != 2:
-        print("Usage: python set_hero_image.py /path/to/your/photo.(png|jpg|jpeg|webp)")
+        print("Usage: python scripts/set_hero_image.py /path/to/your/photo.(png|jpg|jpeg|webp)")
         raise SystemExit(2)
     src = Path(sys.argv[1]).expanduser()
     if not src.exists():

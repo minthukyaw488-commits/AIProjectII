@@ -12,11 +12,11 @@
 무거운 모델(bge-m3·재랭커)은 질문마다 한 번만 돌리도록 두 단계로 나눈다.
 
   1) dump  — 서버(GPU)에서 1회:  질문별 검색 후보 20개 + 임베딩 점수 + 재랭커 점수 저장
-       python eval_cv.py dump                         # 운영 인덱스(Chroma·bge-m3) 그대로
-       python eval_cv.py dump --embed intfloat/multilingual-e5-large --chunk-size 600
+       python evaluation/eval_cv.py dump                         # 운영 인덱스(Chroma·bge-m3) 그대로
+       python evaluation/eval_cv.py dump --embed intfloat/multilingual-e5-large --chunk-size 600
                                                       # 다른 임베딩/청크 크기(메모리 인덱스)
   2) cv    — 어디서든(수 초~수 분):  분할·학습·선택·테스트
-       python eval_cv.py cv                           # data/eval/cv_cache/*.json 전부 비교
+       python evaluation/eval_cv.py cv                           # data/eval/cv_cache/*.json 전부 비교
 
 결과: data/eval/cv_report.md (사람용), data/eval/cv_results.json (원자료)
 
@@ -26,6 +26,11 @@
   거절   = 1위 조각의 score < 게이트 임계값(학습으로 결정)  → "문서에 없음, 주민센터 안내"
 """
 from __future__ import annotations
+
+import os as _os, sys as _sys  # 저장소 루트 기준으로 실행(어느 폴더에서 실행해도 같게)
+_ROOT = _os.path.dirname(_os.path.dirname(_os.path.abspath(__file__)))
+_sys.path.insert(0, _ROOT)        # `from src import ...`
+_os.chdir(_ROOT)                  # data/... 상대경로
 
 import argparse
 import glob
@@ -301,7 +306,7 @@ def _adv_eval(adv_rows, fb, hp, gate) -> dict:
 def cmd_cv(args):
     paths = sorted(glob.glob(str(CACHE_DIR / "*.json"))) if not args.caches else args.caches
     if not paths:
-        sys.exit("cv_cache 가 없습니다. 먼저 서버에서:  python eval_cv.py dump")
+        sys.exit("cv_cache 가 없습니다. 먼저 서버에서:  python evaluation/eval_cv.py dump")
     caches = []
     for p in paths:
         d = json.loads(Path(p).read_text(encoding="utf-8"))
@@ -402,7 +407,7 @@ def _write_report(metas, results, mode: str, suffix: str = ""):
          ("answered_in", "복지 질문 답변율(잘못 거절 안 함)"), ("refused_out", "범위 밖 거절율"),
          ("gate_bacc", "게이트 균형 정확도")]
     L = [f"# 복지 질문(RAG) {len(results)}회 검증 리포트 (자동 생성)", "",
-         f"- 생성: {time.strftime('%Y-%m-%d %H:%M')} · 재현: `python eval_cv.py cv"
+         f"- 생성: {time.strftime('%Y-%m-%d %H:%M')} · 재현: `python evaluation/eval_cv.py cv"
          f"{' --folds ' + suffix[1:].replace('fold', '') if suffix else ''}`",
          f"- 데이터: `ground_truth_rag.jsonl` 200문항(복지 150 + 범위 밖 50) → "
          f"주제 비율 유지 **학습 50% / 검증 25% / 테스트 25%**, {mode}",

@@ -7,8 +7,13 @@ elderly speech, paraphrase; asking about 신청/대상/비용/장소/내용); 50
 questions test refusal. `facts` is an ANY-match list of acceptable answer terms.
 
 The Korean team member can review/extend the JSONL directly - no code needed.
-Run:  python make_eval200.py
+Run:  python evaluation/make_eval200.py
 """
+
+import os as _os, sys as _sys  # 저장소 루트 기준으로 실행(어느 폴더에서 실행해도 같게)
+_ROOT = _os.path.dirname(_os.path.dirname(_os.path.abspath(__file__)))
+_sys.path.insert(0, _ROOT)        # `from src import ...`
+_os.chdir(_ROOT)                  # data/... 상대경로
 import json
 from pathlib import Path
 

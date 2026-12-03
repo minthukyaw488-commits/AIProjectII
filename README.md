@@ -104,9 +104,9 @@ Hit@K = a chunk containing the gold keyword is in the top K.
 - **Why the gate is chosen from a few candidates**: "learning" it from 100 training questions swung between 0.0 (safety net off) and 0.58 (20% of welfare questions refused).
 
 ```bash
-python3 tune.py                   # ① estimate loop performance with 4-fold ② save the best mean-validation setting as the codebook
-python3 tune.py --rerank both     # let the loop choose the reranker too (for comparison)
-python3 eval_cv.py cv --folds 4   # report with the settings comparison → data/eval/cv_report_4fold.md
+python3 evaluation/tune.py                   # ① estimate loop performance with 4-fold ② save the best mean-validation setting as the codebook
+python3 evaluation/tune.py --rerank both     # let the loop choose the reranker too (for comparison)
+python3 evaluation/eval_cv.py cv --folds 4   # report with the settings comparison → data/eval/cv_report_4fold.md
 ```
 `src/config.py` reads candidates, reranker, keyword boost, gate, kNN k and threshold from the codebook (environment variable > codebook > built-in default; a codebook gate of 0 is ignored). The codebook is generated on the server and is not committed.
 
@@ -139,12 +139,12 @@ Each setting chose its own hyperparameters on validation and was then measured o
 
 Reproduce:
 ```bash
-python3 eval_cv.py dump                                                  # production index
-EMBED_DEVICE=cuda python3 eval_cv.py dump --embed intfloat/multilingual-e5-large
-EMBED_DEVICE=cuda python3 eval_cv.py dump --embed jhgan/ko-sroberta-multitask
-EMBED_DEVICE=cuda python3 eval_cv.py dump --chunk-size 300
-EMBED_DEVICE=cuda python3 eval_cv.py dump --chunk-size 600
-python3 eval_cv.py cv --folds 4                                          # → data/eval/cv_report_4fold.md
+python3 evaluation/eval_cv.py dump                                                  # production index
+EMBED_DEVICE=cuda python3 evaluation/eval_cv.py dump --embed intfloat/multilingual-e5-large
+EMBED_DEVICE=cuda python3 evaluation/eval_cv.py dump --embed jhgan/ko-sroberta-multitask
+EMBED_DEVICE=cuda python3 evaluation/eval_cv.py dump --chunk-size 300
+EMBED_DEVICE=cuda python3 evaluation/eval_cv.py dump --chunk-size 600
+python3 evaluation/eval_cv.py cv --folds 4                                          # → data/eval/cv_report_4fold.md
 ```
 
 ### 3-2. False answers — 60 adversarial questions
@@ -177,11 +177,11 @@ python3 eval_cv.py cv --folds 4                                          # → d
 
 Reproduce:
 ```bash
-python3 eval_adversarial.py      # → data/eval/adversarial_report.md · adversarial_review.csv (for team review)
+python3 evaluation/eval_adversarial.py      # → data/eval/adversarial_report.md · adversarial_review.csv (for team review)
 ```
 
 ### 3-3. Lecture metrics (Week 15 p.12–15) and RAG hyperparameter search (2026-12-03)
-[`eval_rag_hparams.py`](eval_rag_hparams.py) evaluates with the metrics from the lecture and picks settings on validation data only.
+[`evaluation/eval_rag_hparams.py`](evaluation/eval_rag_hparams.py) evaluates with the metrics from the lecture and picks settings on validation data only.
 
 | Lecture | Metric | Our definition |
 |---|---|---|
@@ -221,9 +221,9 @@ python3 eval_adversarial.py      # → data/eval/adversarial_report.md · advers
 Generation runs in two phases (all answers with 2.4B, then all judgements with 7.8B) so only one model is in memory: loading both on the 15 GB server triggered the OOM killer. Results are cached in `data/eval/hp_cache/gen_cache.jsonl`, so an interrupted run resumes.
 
 ```bash
-EMBED_DEVICE=cuda nohup python3 eval_rag_hparams.py dump > hp_dump.log 2>&1 &   # GPU: index per chunk setting, dense and hybrid candidates
-python3 eval_rag_hparams.py retrieval                          # seconds: p.12 metrics, dense vs hybrid, 4-fold
-nohup python3 -u eval_rag_hparams.py generate > hp_gen.log 2>&1 &   # Ollama: top settings × top-k → correctness, faithfulness, time
+EMBED_DEVICE=cuda nohup python3 evaluation/eval_rag_hparams.py dump > hp_dump.log 2>&1 &   # GPU: index per chunk setting, dense and hybrid candidates
+python3 evaluation/eval_rag_hparams.py retrieval                          # seconds: p.12 metrics, dense vs hybrid, 4-fold
+nohup python3 -u evaluation/eval_rag_hparams.py generate > hp_gen.log 2>&1 &   # Ollama: top settings × top-k → correctness, faithfulness, time
 cat data/eval/hparam_report.md
 ```
 
@@ -236,9 +236,9 @@ A retrieval method widely used in industry (lecture Week 15 p.11), added after t
 - **Result (2026-12-03):** Pool@20 dropped slightly in all 6 chunk settings. Hit@1 rose 3.3 points only for 600-char chunks; 300 and 400 were equal or worse. At the answer level (600 chars, Top-5, validation) correctness was 92.1% vs 94.7% for dense. **No consistent improvement, so `RAG_HYBRID` stays off.** The code remains so the comparison can be repeated on new data.
 
 ### 3-5. Tracing one question
-[`trace_query.py`](trace_query.py) prints, for one question, the label, each candidate's embedding similarity, reranker score, label boost and final rank, and the gate decision (no LLM call):
+[`evaluation/trace_query.py`](evaluation/trace_query.py) prints, for one question, the label, each candidate's embedding similarity, reranker score, label boost and final rank, and the gate decision (no LLM call):
 ```bash
-python3 trace_query.py "기초연금은 어디로 가서 신청하나요?"
+python3 evaluation/trace_query.py "기초연금은 어디로 가서 신청하나요?"
 ```
 
 ### 3-6. Earlier metrics (2026-11-14, 200 questions, single run)
@@ -247,7 +247,7 @@ python3 trace_query.py "기초연금은 어디로 가서 신청하나요?"
 
 Reproduce:
 ```bash
-RAG_REINDEX=1 python3 eval_ground_truth.py     # → data/eval/eval_report.md
+RAG_REINDEX=1 python3 evaluation/eval_ground_truth.py     # → data/eval/eval_report.md
 ```
 For comparison with the original protocol this script turns the label boost off (10 candidates).
 
@@ -256,28 +256,6 @@ For comparison with the original protocol this script turns the label boost off 
 - **Missing documents in the server index**: 5 PDFs added on 11-09 were not indexed on the server → index rebuilt
 - **Answer-key error**: "When is the basic pension paid?" was marked "not in the documents", but the documents say the 25th of each month → data fixed
 - **Automatic-scorer gap**: answers that add a "please check" phrase but state a wrong number were scored "safe" → rule tightened
-
-### Presentation material
-
-**Second presentation (2026-12)** — results chart and code excerpts used in the slides (`make_results_chart.py`, `make_code_images.py` regenerate them)
-
-![Results: earlier 5-repeat split vs 4-fold, with the 95% validation target](docs/images/slides/results_2nd.png)
-
-| `RagPipeline.retrieve()` | Hybrid search: `src/bm25.py` + `_hybrid()` |
-|---|---|
-| ![retrieve](docs/images/slides/code_retrieve.png) | ![hybrid](docs/images/slides/code_hybrid.png) |
-
-The professor said the target-accuracy feedback loop is optional, so `tune.py find_best()` moved to a backup slide:
-
-![find_best](docs/images/slides/code_find_best.png)
-
-**First presentation (2026-11-24)** — kept for reference. The false-answer slide shows the AI first-pass review numbers, and the "96 settings" text on the comparison slide was a miscount (the loop now tries 288).
-
-| Evaluation method | Retrieval (5-repeat) |
-|---|---|
-| ![Evaluation method](docs/images/slides/eval0_method.png) | ![Retrieval](docs/images/slides/eval1_retrieval.png) |
-| **False answers** | **Model and setting comparison** |
-| ![False answers](docs/images/slides/eval2_false_answers.png) | ![Model comparison](docs/images/slides/eval3_model_comparison.png) |
 
 ---
 
@@ -364,6 +342,18 @@ Documents placed in `data/welfare_docs/` are indexed automatically. Supported fo
 
 ## 7. Main files
 
+```
+app.py, app_admin.py   Streamlit apps (the server runs app.py from the repository root)
+src/                   core code: pipeline, RAG, labels, LLM, crisis, signals, DB, config
+evaluation/            tuning and evaluation scripts (run from the repository root)
+scripts/               admin account, data report, banner image
+data/welfare_docs/     source documents that are indexed
+data/eval/             evaluation sets, reports and results
+deploy/                systemd service, Apache / Caddy HTTPS, DB schema, deployment notes
+docs/                  label definitions and answer-key documentation
+static/, assets/       PWA icons and manifest, optional banner image
+```
+
 | Path | Role |
 |---|---|
 | `app.py` | Streamlit portal for seniors (login, personalised welfare, detail view, AI chat, photos, admin screen, PWA) |
@@ -380,16 +370,20 @@ Documents placed in `data/welfare_docs/` are indexed automatically. Supported fo
 | `src/image_reader.py` | Photo understanding (Gemini → qwen2.5vl → OCR) |
 | `src/db.py` | Accounts (hashed passwords), profiles, chats, alerts (MySQL or JSON) |
 | `src/config.py` | Settings; reads the tuned codebook |
-| `tune.py` | Feedback loop: 288 settings on validation, stop at 95%, save the codebook |
-| `eval_cv.py` | Retrieval caches (`dump`) and cross-validation reports (`cv`, 5-repeat split or `--folds 4`) |
-| `eval_rag_hparams.py` | Lecture p.12–15 metrics and chunk / overlap / top-k / hybrid search |
-| `eval_adversarial.py` | 60 adversarial questions → false-answer rate |
-| `eval_label_agreement.py` | Blind re-labelling sheet and agreement (Cohen's κ) |
-| `eval_ground_truth.py` | Earlier single-run 200-question evaluation (retrieval and signals) |
-| `trace_query.py` | Step-by-step trace of one question through retrieval |
+| `evaluation/tune.py` | Feedback loop: 288 settings on validation, stop at 95%, save the codebook |
+| `evaluation/eval_cv.py` | Retrieval caches (`dump`) and cross-validation reports (`cv`, 5-repeat split or `--folds 4`) |
+| `evaluation/eval_rag_hparams.py` | Lecture p.12–15 metrics and chunk / overlap / top-k / hybrid search |
+| `evaluation/eval_adversarial.py` | 60 adversarial questions → false-answer rate |
+| `evaluation/eval_label_agreement.py` | Blind re-labelling sheet and agreement (Cohen's κ) |
+| `evaluation/eval_ground_truth.py` | Earlier single-run 200-question evaluation (retrieval and signals) |
+| `evaluation/trace_query.py` | Step-by-step trace of one question through retrieval |
+| `evaluation/make_ground_truth.py`, `make_eval200.py` | Build the answer key in `data/eval/` |
+| `evaluation/evaluate_rag.py` | RAGAS-style check (context precision/recall, faithfulness, relevance) |
 | `docs/LABELS.md` | Label definitions, keywords, score definitions, evaluation data |
 | `deploy/` | systemd, Apache, HTTPS and deployment guide |
 | `scripts/create_admin.py` | Create an admin account |
+| `scripts/data_report.py` | Inspect what each document in `data/welfare_docs/` contributes to the index |
+| `scripts/set_hero_image.py` | Set the home-screen banner image (`assets/hero_bg.png`) |
 
 ---
 

@@ -13,9 +13,14 @@ RAG 질문·핵심사실(facts)은 팀이 이미 검토한 make_eval200.TOPICS �
 여기서는 '정답 주제(topic)'와 '근거(문서·검색 키워드)'를 덧붙여 '검색 정답'을 명시한다.
 한국어 팀원이 JSONL 을 직접 읽고 고칠 수 있도록 사람이 읽기 쉬운 형태로 쓴다.
 
-실행:  python make_ground_truth.py
+실행:  python evaluation/make_ground_truth.py
 """
 from __future__ import annotations
+
+import os as _os, sys as _sys  # 저장소 루트 기준으로 실행(어느 폴더에서 실행해도 같게)
+_ROOT = _os.path.dirname(_os.path.dirname(_os.path.abspath(__file__)))
+_sys.path.insert(0, _ROOT)        # `from src import ...`
+_os.chdir(_ROOT)                  # data/... 상대경로
 import json
 from pathlib import Path
 
@@ -25,7 +30,7 @@ from make_eval200 import TOPICS, OUT_OF_SCOPE, OOS_FACTS
 GOLD_SOURCE = "2025 노인보건복지 사업안내 (보건복지부)"
 
 # 주제 -> (올바르게 검색된 조각에 '반드시' 나타나야 하는 근거 키워드, 정답 설명)
-#   검색 키워드는 evaluate.py 의 RAG_CASES 와 동일한 기준(팀 검토 완료)
+#   검색 키워드는 이전 평가 스크립트(RAG_CASES)와 동일한 기준(팀 검토 완료)
 GOLD = {
     "기초연금":     ("기초연금",      "65세 이상·소득 하위 70%, 주민센터/국민연금공단 신청"),
     "노인맞춤돌봄": ("맞춤돌봄",      "독거·취약 어르신 대상, 생활지원사 방문·안부, 주민센터 신청"),

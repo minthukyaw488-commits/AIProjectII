@@ -4,8 +4,8 @@
 '기존 정답지(AI 보조 초안 → 팀원 주제별 검토)'와 '사람 검토자'의 일치율(+ Cohen's kappa)을 보고한다.
 정답지의 문항별 라벨은 아직 사람이 하나하나 확인하지 않았으므로 이 검토가 그 공백을 메운다.
 
-    python eval_label_agreement.py make    # → data/eval/label_review_blind.csv (라벨 칸이 빈 50문항)
-    python eval_label_agreement.py score   # 검토자가 채운 CSV 채점 → data/eval/label_agreement.md
+    python evaluation/eval_label_agreement.py make    # → data/eval/label_review_blind.csv (라벨 칸이 빈 50문항)
+    python evaluation/eval_label_agreement.py score   # 검토자가 채운 CSV 채점 → data/eval/label_agreement.md
 
 검토자는 data/eval/ground_truth_rag.jsonl(정답)을 보지 않고 docs/LABELS.md 의 정의만 보고 붙인다.
 """
@@ -18,7 +18,7 @@ import sys
 from collections import Counter, defaultdict
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent
+ROOT = Path(__file__).resolve().parents[1]   # 저장소 루트
 sys.path.insert(0, str(ROOT / "src"))
 import topic_labels as TL  # noqa: E402
 

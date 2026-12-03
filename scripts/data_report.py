@@ -5,10 +5,15 @@ Prints, for every file that gets indexed, what is actually inside it — so you
 can see at a glance whether a table carries off-domain rows (동물병원, 자동차 등),
 English/URL noise, or unexpected columns that let out-of-scope questions match.
 
-Run:  python data_report.py
+Run:  python scripts/data_report.py
 (no models needed; pure file reading)
 """
 from __future__ import annotations
+
+import os as _os, sys as _sys  # 저장소 루트 기준으로 실행(어느 폴더에서 실행해도 같게)
+_ROOT = _os.path.dirname(_os.path.dirname(_os.path.abspath(__file__)))
+_sys.path.insert(0, _ROOT)        # `from src import ...`
+_os.chdir(_ROOT)                  # data/... 상대경로
 import csv
 import re
 from pathlib import Path

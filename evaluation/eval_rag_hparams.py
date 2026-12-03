@@ -9,10 +9,10 @@
                      청크 설정마다 dense 만 / 하이브리드 두 가지를 같은 조건으로 비교한다.
 
 단계 (서버에서 순서대로)
-  1) python3 eval_rag_hparams.py dump        # GPU. 청크 크기 × 겹침마다 메모리 인덱스 → 질문별 후보 20개·재랭커 점수·검색 시간
+  1) python3 evaluation/eval_rag_hparams.py dump        # GPU. 청크 크기 × 겹침마다 메모리 인덱스 → 질문별 후보 20개·재랭커 점수·검색 시간
                                              #   (운영 Chroma 인덱스는 건드리지 않음. 이미 만든 설정은 건너뜀)
-  2) python3 eval_rag_hparams.py retrieval   # 수 초. 4-fold: 검증 MRR@5 로 (청크, 겹침) 선택 → 테스트에서 P/R/Hit/MRR@k
-  3) python3 eval_rag_hparams.py generate    # Ollama. 상위 검색 설정 × Top-k(1·3·5)로 답변 생성 → 판정 모델이 정확도·충실도 채점
+  2) python3 evaluation/eval_rag_hparams.py retrieval   # 수 초. 4-fold: 검증 MRR@5 로 (청크, 겹침) 선택 → 테스트에서 P/R/Hit/MRR@k
+  3) python3 evaluation/eval_rag_hparams.py generate    # Ollama. 상위 검색 설정 × Top-k(1·3·5)로 답변 생성 → 판정 모델이 정확도·충실도 채점
                                              #   검증 질문으로 고르고, 테스트 질문에서 딱 한 번 보고
 결과: data/eval/hparam_report.md (사람용), data/eval/hparam_results.json (원자료)
 
@@ -25,6 +25,11 @@
   · 판정은 로컬 판정 모델(기본 exaone3.5:7.8b)이 한다. 사람 판정이 아니므로 일부는 사람이 다시 확인한다.
 """
 from __future__ import annotations
+
+import os as _os, sys as _sys  # 저장소 루트 기준으로 실행(어느 폴더에서 실행해도 같게)
+_ROOT = _os.path.dirname(_os.path.dirname(_os.path.abspath(__file__)))
+_sys.path.insert(0, _ROOT)        # `from src import ...`
+_os.chdir(_ROOT)                  # data/... 상대경로
 
 import argparse
 import json
@@ -140,7 +145,7 @@ def _load_caches():
         d = json.loads(p.read_text(encoding="utf-8"))
         caches[(d["meta"]["chunk"], d["meta"]["overlap_ratio"], bool(d["meta"].get("hybrid")))] = d
     if not caches:
-        sys.exit("hp_cache 가 비어 있습니다. 먼저 `python3 eval_rag_hparams.py dump`")
+        sys.exit("hp_cache 가 비어 있습니다. 먼저 `python3 evaluation/eval_rag_hparams.py dump`")
     return caches
 
 
@@ -440,7 +445,7 @@ def cmd_generate(args):
     from src import config
     res = json.loads(RESULTS.read_text(encoding="utf-8")) if RESULTS.exists() else {}
     if "ranked" not in res:
-        sys.exit("먼저 `python3 eval_rag_hparams.py retrieval` 를 실행하세요.")
+        sys.exit("먼저 `python3 evaluation/eval_rag_hparams.py retrieval` 를 실행하세요.")
     names = _installed()
     gen_model = args.gen or config.LLM_MODEL
     for m in (gen_model, args.judge):

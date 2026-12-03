@@ -52,7 +52,7 @@
    → '검색 정답'을 명시(= 올바른 근거가 무엇인지 사람이 지정).
 3. **이상신호 대화 19건**은 감지기의 기준(정보/인사=정상, 반복되는 우울·외로움·통증=주의,
    자살·자해 암시=위험)에 따라 사람이 3단계로 라벨링.
-4. 재생성 스크립트: `python make_ground_truth.py` (한국어 팀원이 JSONL 을 직접 보완 가능).
+4. 재생성 스크립트: `python evaluation/make_ground_truth.py` (한국어 팀원이 JSONL 을 직접 보완 가능).
 
 > 모든 정답은 사람이 검토·수정할 수 있는 **텍스트 파일**이다 — 이것이 ground truth의 핵심.
 
@@ -60,7 +60,7 @@
 
 ```bash
 # 서버(모델이 있는 환경)에서 — 권장
-LLM_BACKEND=ollama USE_LLM_SIGNAL=1 python eval_ground_truth.py
+LLM_BACKEND=ollama USE_LLM_SIGNAL=1 python evaluation/eval_ground_truth.py
 ```
 
 출력: 주제별 Hit@3, 전체 Hit@1/Hit@3, 범위밖 거절률, 신호 3단계 혼동행렬,
@@ -88,7 +88,7 @@ LLM_BACKEND=ollama USE_LLM_SIGNAL=1 python eval_ground_truth.py
 
 ## 7. 평가로 발견한 RAG 검색 약점 — 원인 분석 (GT_DEBUG)
 
-`GT_DEBUG=1 python eval_ground_truth.py` 로 검색 실패 문항의 **실제 검색된 조각**을
+`GT_DEBUG=1 python evaluation/eval_ground_truth.py` 로 검색 실패 문항의 **실제 검색된 조각**을
 확인한 결과, 낮은 Hit@3(전체 51%)의 원인을 셋으로 분리했다.
 
 ### ① 코퍼스 공백 — 해당 제도가 문서에 없음 (기초연금·에너지바우처 ≈ 0%)

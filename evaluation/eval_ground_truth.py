@@ -15,10 +15,15 @@ make_ground_truth.py 가 만든 공식 문서 기반 정답(AI 보조 초안 →
 전부 로컬에서 동작. 기본은 재현성을 위해 규칙 기반 신호(USE_LLM_SIGNAL=0)로 측정.
 
 실행:
-  python eval_ground_truth.py                 # 검색 + 신호(규칙 기반)
-  USE_LLM_SIGNAL=1 python eval_ground_truth.py  # 신호에 LLM 심판까지 사용
+  python evaluation/eval_ground_truth.py                 # 검색 + 신호(규칙 기반)
+  USE_LLM_SIGNAL=1 python evaluation/eval_ground_truth.py  # 신호에 LLM 심판까지 사용
 """
 from __future__ import annotations
+
+import os as _os, sys as _sys  # 저장소 루트 기준으로 실행(어느 폴더에서 실행해도 같게)
+_ROOT = _os.path.dirname(_os.path.dirname(_os.path.abspath(__file__)))
+_sys.path.insert(0, _ROOT)        # `from src import ...`
+_os.chdir(_ROOT)                  # data/... 상대경로
 import json
 import os
 from collections import defaultdict
@@ -357,7 +362,7 @@ def _render_report(rr, ss, backend, use_llm_signal, ans_res=None) -> str:
     lines.append(f"- 백엔드: `{backend}`")
     lines.append(f"- 답변 경로: {'에이전트(USE_AGENT=1)' if agent else '결정형 검색(USE_AGENT=0)'}  "
                  f"· 신호 LLM 심판: {'ON' if use_llm_signal else 'OFF(규칙 기반)'}")
-    lines.append(f"- 재현 명령: `RAG_REINDEX=1 python eval_ground_truth.py`\n")
+    lines.append(f"- 재현 명령: `RAG_REINDEX=1 python evaluation/eval_ground_truth.py`\n")
     lines.append("> 주의: Hit@K·거절률은 검색 전용 지표라 답변 경로(USE_AGENT)와 무관합니다.\n")
     lines.append("## 1) RAG 검색 (정답 근거가 상위 3개 안에)\n")
     lines.append(f"- **Hit@1 = {rr['hit1']}/{rr['n_in']} = {rr['hit1_rate']:.0%}**")

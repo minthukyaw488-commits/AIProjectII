@@ -7,18 +7,18 @@ RAGAS 방식 RAG 평가 모듈 — 검색 + 생성 4대 지표 + CSV/MD 리포�
   2) 지표:
      - 검색: Context Precision, Context Recall
      - 생성: Faithfulness, Answer Relevance
-  3) 산출물: eval/eval_results.csv(샘플별 점수) + eval/eval_report.md(요약)
-             + eval/eval_dataset.jsonl(4컬럼 데이터셋)
+  3) 산출물: evaluation/eval_results.csv(샘플별 점수) + evaluation/eval_report.md(요약)
+             + evaluation/eval_dataset.jsonl(4컬럼 데이터셋)
 
 정답지(ground truth)는 data/eval/ground_truth_rag.jsonl 을 사용한다.
 심판(judge)과 답변 생성은 로컬 LLM(config.LLM_BACKEND, 기본 EXAONE)을 그대로 쓴다.
 
 실행(모델이 있는 Mac/서버에서):
-  LLM_BACKEND=ollama python eval/evaluate_rag.py
-  EVAL_PER_TOPIC=3 EVAL_OUT=8 python eval/evaluate_rag.py   # 표본 크기 조절
+  LLM_BACKEND=ollama python evaluation/evaluate_rag.py
+  EVAL_PER_TOPIC=3 EVAL_OUT=8 python evaluation/evaluate_rag.py   # 표본 크기 조절
 
 구조 점검(모델 없이 — 합성 스텁):
-  EVAL_SELFTEST=1 python eval/evaluate_rag.py
+  EVAL_SELFTEST=1 python evaluation/evaluate_rag.py
 """
 from __future__ import annotations
 import csv
@@ -36,7 +36,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 GOLD = ROOT / "data" / "eval" / "ground_truth_rag.jsonl"
-OUT_DIR = ROOT / "eval"
+OUT_DIR = ROOT / "evaluation"
 SELFTEST = os.environ.get("EVAL_SELFTEST") not in (None, "", "0")
 PER_TOPIC = int(os.environ.get("EVAL_PER_TOPIC", "2"))
 N_OUT = int(os.environ.get("EVAL_OUT", "5"))
@@ -336,9 +336,9 @@ def _write_outputs(records, dataset):
     ]
     lines += [f"- {w}" for w in weaks]
     lines += ["", "## 산출물",
-              "- `eval/eval_results.csv` — 샘플별 점수",
-              "- `eval/eval_dataset.jsonl` — question/contexts/ground_truth/answer",
-              "- `eval/eval_report.md` — 이 요약", ""]
+              "- `evaluation/eval_results.csv` — 샘플별 점수",
+              "- `evaluation/eval_dataset.jsonl` — question/contexts/ground_truth/answer",
+              "- `evaluation/eval_report.md` — 이 요약", ""]
     md.write_text("\n".join(lines), encoding="utf-8")
 
     # 콘솔 요약
@@ -353,7 +353,7 @@ def _write_outputs(records, dataset):
     print("\n  약점:")
     for w in weaks:
         print(f"   - {w}")
-    print(f"\n  → 저장: {csv_path.name}, eval_dataset.jsonl, {md.name} (eval/ 아래)")
+    print(f"\n  → 저장: {csv_path.name}, eval_dataset.jsonl, {md.name} (evaluation/ 아래)")
 
 
 def _pct(x):

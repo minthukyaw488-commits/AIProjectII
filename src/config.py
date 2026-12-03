@@ -120,7 +120,7 @@ OPENAI_BASE_URL = os.environ.get("OPENAI_BASE_URL", "https://api.openai.com/v1")
 # Google Gemini via its OpenAI-compatible endpoint (free tier from Google AI
 # Studio: https://aistudio.google.com/apikey). Reuses the OpenAI client code —
 # only the base URL, key and model name differ. Get a key, then:
-#   LLM_BACKEND=gemini GEMINI_API_KEY=... python demo_cli.py
+#   LLM_BACKEND=gemini GEMINI_API_KEY=... python3 -m streamlit run app.py
 GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "")
 # "…-latest" auto-tracks the current Flash model, so it won't 404 when a
 # specific version is retired for new users (e.g. gemini-2.5-flash was).
@@ -137,7 +137,7 @@ GEMINI_BASE_URL = os.environ.get(
 # Runs via the Ollama server (http://localhost:11434). If neither backend is
 # available, a transparent template fallback keeps the demo running.
 OLLAMA_HOST = os.environ.get("OLLAMA_HOST", "http://localhost:11434")
-# Override at runtime with:  LLM_MODEL=qwen2.5:1.5b python eval_qa.py
+# Override at runtime with:  LLM_MODEL=qwen2.5:1.5b python3 -m streamlit run app.py
 LLM_MODEL = os.environ.get("LLM_MODEL", "exaone3.5:2.4b")  # Korean-native (LG AI)
 LLM_TIMEOUT = 120         # seconds
 

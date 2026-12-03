@@ -1,7 +1,7 @@
-"""질문 한 개가 검색 단계를 지나는 과정을 그대로 출력한다(발표용 추적, LLM 호출 없음).
+"""질문 한 개가 검색 단계를 지나는 과정을 그대로 출력한다(단계별 추적, LLM 호출 없음).
 
-    python3 trace_query.py                       # 기본 예시 질문
-    python3 trace_query.py "기초연금은 어디로 가서 신청하나요?"
+    python3 evaluation/trace_query.py                       # 기본 예시 질문
+    python3 evaluation/trace_query.py "기초연금은 어디로 가서 신청하나요?"
 
 각 질문마다 출력:
   1) 질문 라벨(규칙 / 주제 키워드 / 유사 질문) — RagPipeline.question_label()
@@ -10,6 +10,11 @@
   3) retrieve() 가 실제로 돌려준 상위 조각과 관련성 게이트 판정
 현재 서버 설정(환경변수 > 코드북 data/best_params.json > 기본값)을 그대로 쓴다.
 """
+
+import os as _os, sys as _sys  # 저장소 루트 기준으로 실행(어느 폴더에서 실행해도 같게)
+_ROOT = _os.path.dirname(_os.path.dirname(_os.path.abspath(__file__)))
+_sys.path.insert(0, _ROOT)        # `from src import ...`
+_os.chdir(_ROOT)                  # data/... 상대경로
 import sys
 
 from src import config

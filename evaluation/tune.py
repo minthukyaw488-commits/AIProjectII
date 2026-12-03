@@ -5,9 +5,9 @@
 교수님 피드백(11-24): "for문으로 k·threshold·하이퍼파라미터를 바꿔 가며, 정확도 95% 이상이면
 출력하고 아니면 계속 돌면서 가장 좋은 값을 찾는다. 최적 값은 코드북으로 저장해 두고 쓴다."
 
-  python3 tune.py                # ① 4-fold 로 루프 성능 추정  ② 4개 검증의 평균으로 코드북 선택·저장
-  python3 tune.py --all          # 루프의 모든 시도를 출력(기본은 최고 기록이 바뀔 때만)
-  python3 tune.py --target 0.9 --metric hit3
+  python3 evaluation/tune.py                # ① 4-fold 로 루프 성능 추정  ② 4개 검증의 평균으로 코드북 선택·저장
+  python3 evaluation/tune.py --all          # 루프의 모든 시도를 출력(기본은 최고 기록이 바뀔 때만)
+  python3 evaluation/tune.py --target 0.9 --metric hit3
 
 4-fold: 200문항을 주제 비율대로 4등분 → fold i 테스트, i+1 검증, 나머지 학습(50/25/25).
   ① 성능 추정 : fold 마다 학습·검증으로 루프를 돌려 설정을 고르고, 그 fold 의 테스트로 1번 잰다.
@@ -16,10 +16,15 @@
                 검증 50문항 하나에 맞춰 우연히 고르는 것을 막는다(11-24: 한 번 분할로는 재랭커 OFF 가
                 2문항 차이로 골라짐).
 
-필요: data/eval/cv_cache/ 의 운영 인덱스 캐시 (서버에서 `python3 eval_cv.py dump` 1회).
+필요: data/eval/cv_cache/ 의 운영 인덱스 캐시 (서버에서 `python3 evaluation/eval_cv.py dump` 1회).
 라벨·검색·게이트 계산은 eval_cv.py 와 같은 함수를 쓴다(점수 정의가 리포트와 똑같다).
 """
 from __future__ import annotations
+
+import os as _os, sys as _sys  # 저장소 루트 기준으로 실행(어느 폴더에서 실행해도 같게)
+_ROOT = _os.path.dirname(_os.path.dirname(_os.path.abspath(__file__)))
+_sys.path.insert(0, _ROOT)        # `from src import ...`
+_os.chdir(_ROOT)                  # data/... 상대경로
 
 import argparse
 import glob
@@ -97,7 +102,7 @@ def load_rows(cache: str | None):
         d = json.loads(Path(p).read_text(encoding="utf-8"))
         if cache or "운영" in d["meta"]["setting"]:
             return d["meta"], [r for r in d["rows"] if r.get("scope") in ("in", "out")]
-    raise SystemExit("운영 인덱스 캐시가 없습니다. 서버에서 먼저:  python3 eval_cv.py dump")
+    raise SystemExit("운영 인덱스 캐시가 없습니다. 서버에서 먼저:  python3 evaluation/eval_cv.py dump")
 
 
 def _pct(m: dict) -> str:
