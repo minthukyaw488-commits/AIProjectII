@@ -263,9 +263,13 @@ For comparison with the original protocol this script turns the label boost off 
 
 ![Results: earlier 5-repeat split vs 4-fold, with the 95% validation target](docs/images/slides/results_2nd.png)
 
-| `RagPipeline.retrieve()` | `tune.py find_best()` |
+| `RagPipeline.retrieve()` | Hybrid search: `src/bm25.py` + `_hybrid()` |
 |---|---|
-| ![retrieve](docs/images/slides/code_retrieve.png) | ![find_best](docs/images/slides/code_find_best.png) |
+| ![retrieve](docs/images/slides/code_retrieve.png) | ![hybrid](docs/images/slides/code_hybrid.png) |
+
+The professor said the target-accuracy feedback loop is optional, so `tune.py find_best()` moved to a backup slide:
+
+![find_best](docs/images/slides/code_find_best.png)
 
 **First presentation (2026-11-24)** — kept for reference. The false-answer slide shows the AI first-pass review numbers, and the "96 settings" text on the comparison slide was a miscount (the loop now tries 288).
 
