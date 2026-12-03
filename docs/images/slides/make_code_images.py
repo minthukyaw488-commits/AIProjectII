@@ -103,9 +103,31 @@ FIND_BEST = [
     ("    t, b = test_once(best, te), baseline(te)", "5", True),
 ]
 
+HYBRID = [
+    ("# src/bm25.py — 외부 패키지 없이 직접 구현", None, False),
+    ("def tokenize(text):                                # 한글 어절 + 2글자 묶음", "1", True),
+    ("    for w in re.findall(r\"[가-힣]+|[a-z0-9]+\", text.lower()):", None, False),
+    ("        out.append(w); out += [w[i:i+2] for i in range(len(w) - 1)]", "1", True),
+    ("    # '기초연금은'·'기초연금을' → '기초' '초연' '연금' 이 겹쳐 조사가 달라도 매칭", None, False),
+    ("class BM25:                                        # Okapi BM25 (k1=1.5, b=0.75)", "2", True),
+    ("    def search(self, query, n):", None, False),
+    ("        s += idf[t] * f * (k1 + 1) / (f + k1 * (1 - b + b * len_d / avg))", "2", True),
+    ("def rrf(rankings, k=60, n=None):                   # Reciprocal Rank Fusion", "3", True),
+    ("    for ranking in rankings:", None, False),
+    ("        for r, item in enumerate(ranking, 1): score[item] += 1 / (k + r)", "3", True),
+    ("", None, False),
+    ("# src/rag_pipeline.py — RagPipeline._hybrid()  (RAG_HYBRID=1 일 때만)", None, False),
+    ("dense  = self._vector_search(question, 20)         # bge-m3 의미 검색", "4", True),
+    ("sparse = self._bm25.search(question, 20)           # 단어 겹침 검색", "4", True),
+    ("candidates = rrf([dense, sparse], k=60, n=20)      # 두 순위를 합쳐 후보 20개", "5", True),
+    ("# → 이후 재정렬 · 라벨 가점 · 게이트는 dense 와 똑같이", "6", True),
+]
+
 if __name__ == "__main__":
     out = sys.argv[1]
     render(RETRIEVE, f"{out}/code_retrieve.png", 82,
            "src/rag_pipeline.py · RagPipeline.retrieve()  — 발췌·축약 (… = 생략)")
     render(FIND_BEST, f"{out}/code_find_best.png", 82,
            "tune.py · find_best() + main()  — 발췌·축약 (… = 생략)")
+    render(HYBRID, f"{out}/code_hybrid.png", 82,
+           "하이브리드 검색 — src/bm25.py + RagPipeline._hybrid()  — 발췌·축약")
