@@ -1,6 +1,6 @@
 # Daejeon Elderly Welfare HUB — Welfare Q&A and Abnormal-Signal Detection for Seniors Living Alone
 
-### On-device LLM + RAG for elderly welfare (Daejeon) · AI Project II, Team 8 (민뚜쩌 · 박희재 · 오랑거)
+### LLM + RAG for elderly welfare (Daejeon) · AI Project II, Team 8 (민뚜쩌 · 박희재 · 오랑거)
 
 A welfare-counselling AI for seniors who live alone in Daejeon (76,662 people in 2025).
 
