@@ -31,6 +31,7 @@ import json
 import statistics as st
 import sys
 import time
+import urllib.error
 import urllib.request
 from pathlib import Path
 
@@ -40,6 +41,7 @@ from src import topic_labels as TL
 EVAL_DIR = Path("data/eval")
 HP_CACHE = EVAL_DIR / "hp_cache"
 RESULTS = EVAL_DIR / "hparam_results.json"
+GEN_CACHE = HP_CACHE / "gen_cache.jsonl"          # generate 이어하기용(답변·판정)
 REPORT = EVAL_DIR / "hparam_report.md"
 POOL = 20
 KS = (1, 3, 5)
@@ -295,8 +297,15 @@ def _ollama(model, prompt, system="", fmt=None, num_predict=400):
         body["format"] = fmt
     req = urllib.request.Request(f"{config.OLLAMA_HOST.rstrip('/')}/api/generate",
                                  data=json.dumps(body).encode(), headers={"Content-Type": "application/json"})
-    with urllib.request.urlopen(req, timeout=300) as resp:
-        return json.loads(resp.read())["response"]
+    for attempt in range(12):                     # Ollama 가 재시작되는 동안(연결 거부) 최대 ~3분 기다림
+        try:
+            with urllib.request.urlopen(req, timeout=300) as resp:
+                return json.loads(resp.read())["response"]
+        except (urllib.error.URLError, ConnectionError) as e:
+            if attempt == 11:
+                raise
+            print(f"  [ollama] 연결 실패({e}) → 15초 후 재시도 {attempt + 1}/11", flush=True)
+            time.sleep(15)
 
 
 def _installed():
@@ -327,16 +336,40 @@ def _judge(r, ans, ctx, judge_model):
                                    fmt="json", num_predict=600))
             claims = [c for c in d.get("claims", []) if isinstance(c, dict)]
             return int(d.get("correct", 0)) == 1, claims
-        except Exception:
+        except (ValueError, TypeError, AttributeError):  # JSON 형식 오류만 재시도. 연결 오류는 위로 올림
             continue
     return False, None                                     # 판정 실패 → 오답 처리, 충실도 제외
 
 
+_GEN_DONE: dict | None = None
+
+
+def _gen_cache_load() -> dict:
+    """hp_cache/gen_cache.jsonl: (생성 모델, 판정 모델, 설정, top-k, 질문) → 답변·판정. 중간에 끊겨도 이어서 실행."""
+    global _GEN_DONE
+    if _GEN_DONE is None:
+        _GEN_DONE = {}
+        if GEN_CACHE.exists():
+            for line in GEN_CACHE.read_text(encoding="utf-8").splitlines():
+                if line.strip():
+                    d = json.loads(line)
+                    _GEN_DONE[d.pop("k")] = d
+    return _GEN_DONE
+
+
 def _gen_eval(rows, prepped, key, topk, cb, gen_model, judge_model, log):
     correct, faith, times, fails = [], [], [], 0
+    done = _gen_cache_load()
     for (r, _lab, flags) in prepped:
-        ans, ctx, t = _answer(r, flags, cb, topk, gen_model)
-        ok, claims = _judge(r, ans, ctx, judge_model) if ctx else (False, [])
+        ck = json.dumps([gen_model, judge_model, list(key), topk, r["q"]], ensure_ascii=False)
+        if ck in done:                                     # 이전 실행에서 이미 생성·판정한 문항 → 이어서 하기
+            ans, ok, claims, t = (done[ck][f] for f in ("answer", "correct", "claims", "sec"))
+        else:
+            ans, ctx, t = _answer(r, flags, cb, topk, gen_model)
+            ok, claims = _judge(r, ans, ctx, judge_model) if ctx else (False, [])
+            done[ck] = {"answer": ans, "correct": ok, "claims": claims, "sec": t}
+            with GEN_CACHE.open("a", encoding="utf-8") as f:
+                f.write(json.dumps({"k": ck, **done[ck]}, ensure_ascii=False) + "\n")
         if claims is None:
             fails += 1
         elif claims:
