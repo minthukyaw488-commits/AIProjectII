@@ -180,7 +180,7 @@ Reproduce:
 python3 eval_adversarial.py      # → data/eval/adversarial_report.md · adversarial_review.csv (for team review)
 ```
 
-### 3-3. Lecture metrics (Week 15 p.12–15) and RAG hyperparameter search — *script ready, server run pending*
+### 3-3. Lecture metrics (Week 15 p.12–15) and RAG hyperparameter search (2026-12-03)
 [`eval_rag_hparams.py`](eval_rag_hparams.py) evaluates with the metrics from the lecture and picks settings on validation data only.
 
 | Lecture | Metric | Our definition |
@@ -188,25 +188,52 @@ python3 eval_adversarial.py      # → data/eval/adversarial_report.md · advers
 | p.12 | Precision@k · Recall@k · Hit@k · MRR@k (k = 1, 3, 5) | Relevant chunk = contains the gold keyword. Recall denominator = relevant chunks among the 20 candidates (pooling), because the same keyword appears in hundreds of chunks in the full index |
 | p.13 | Answer Correctness | Same facts as the reference answer (topic summary + key facts) |
 | p.14 | Faithfulness | Share of the answer's claims supported by the chunks given to the LLM |
-| p.15 | Chunk size · overlap · top-k | 200–800 chars × 0–30% overlap × top-k 1 · 3 · 5, chosen by the balance of retrieval quality, answer quality and response time |
+| p.15 | Chunk size · overlap · top-k | 300 · 400 · 600 chars × 0 / 20% overlap × dense / hybrid, then top-k 1 · 3 · 5 for answers; chosen on validation, ties (within 2 points) go to the faster setting |
 
 - Same 4-fold split as `tune.py` (seed 42). Settings are chosen on validation; test is measured once.
 - Answer Correctness and Faithfulness are scored by a **local judge model (default `exaone3.5:7.8b`), not by people**; a sample should be re-checked by a teammate.
 
+**Retrieval (p.12) — 4-fold test, 150 in-scope questions, mean over folds**
+
+| Setting | Hit@1 | Hit@3 | MRR@5 | P@3 | R@5 | Retrieval time |
+|---|---|---|---|---|---|---|
+| Current: 400 chars · 20% overlap · dense | 68.7 | 84.0 | 0.766 | 68.7 | 47.1 | 848 ms |
+| Chosen on validation: 600 chars · 0% · dense (3 of 4 folds) | 72.0 ± 4.0 | 84.7 | 0.782 | 68.4 | 48.8 | 1255 ms |
+
+**Answers (p.13–14) — fold 1, 38 validation / 38 test questions, generator `exaone3.5:2.4b`, judge `exaone3.5:7.8b`**
+
+| Validation | Top-1 | Top-3 | Top-5 |
+|---|---|---|---|
+| 600 · 0% · dense — correctness / faithfulness | 81.6 / 91.0 | 89.5 / 97.1 | 94.7 / 96.5 |
+| 600 · 0% · hybrid | 81.6 / 90.6 | 89.5 / 96.3 | 92.1 / 97.4 |
+| 400 · 20% · dense (current) | 84.2 / 93.5 | 89.5 / 95.8 | 94.7 / 97.8 |
+
+| Test (once) | Correctness | Faithfulness | Generation time |
+|---|---|---|---|
+| Current: 400 · 20% · Top-3 | 89.5% | 96.4% | 1.0 s |
+| Chosen: 400 · 20% · Top-5 | 92.1% | 96.4% | 1.9 s |
+
+**Reading the results**
+- The 600-char gain in retrieval is within one standard deviation (±4 points), costs about 400 ms per query, and the keyword-based Hit metric naturally favours longer chunks. The answer-level search then chose 400 chars anyway. **Chunking stays at 400 chars · 20%.**
+- Top-5 beat Top-3 on test by one question out of 38 (2.6 points), with the same faithfulness and almost twice the generation time. **Top-3 stays** until a larger sample shows a real difference.
+- Limits: answer metrics use one fold and 38 questions, and the judge is an LLM, not a person (a sample should be re-checked by a teammate). Faithfulness excludes answers with no factual claims (n = 35–38 per setting). These numbers are not directly comparable to the `tune.py` results in 3-1, which use a different procedure.
+
+Generation runs in two phases (all answers with 2.4B, then all judgements with 7.8B) so only one model is in memory: loading both on the 15 GB server triggered the OOM killer. Results are cached in `data/eval/hp_cache/gen_cache.jsonl`, so an interrupted run resumes.
+
 ```bash
-nohup python3 eval_rag_hparams.py dump > hp_dump.log 2>&1 &   # GPU: indexes per chunk setting, dense and hybrid candidates
+EMBED_DEVICE=cuda nohup python3 eval_rag_hparams.py dump > hp_dump.log 2>&1 &   # GPU: index per chunk setting, dense and hybrid candidates
 python3 eval_rag_hparams.py retrieval                          # seconds: p.12 metrics, dense vs hybrid, 4-fold
-python3 eval_rag_hparams.py generate                           # Ollama: top settings × top-k → correctness, faithfulness, time
+nohup python3 -u eval_rag_hparams.py generate > hp_gen.log 2>&1 &   # Ollama: top settings × top-k → correctness, faithfulness, time
 cat data/eval/hparam_report.md
 ```
 
-### 3-4. Hybrid search (BM25 + dense, RRF) — *implemented, off by default until measured*
+### 3-4. Hybrid search (BM25 + dense, RRF) — measured, no consistent gain, kept off
 A retrieval method widely used in industry (lecture Week 15 p.11), added after the professor's call to find and apply a RAG technique ourselves.
 
 - [`src/bm25.py`](src/bm25.py): BM25 without external packages. Korean tokens are words plus 2-character Hangul n-grams, so "기초연금은" and "기초연금을" still match without a morphological analyser. Also provides Reciprocal Rank Fusion.
 - `RAG_HYBRID=1`: dense (bge-m3) top 20 and BM25 top 20 are merged with RRF (k = 60) into the 20-candidate pool. Reranking, label boost and the gate then run unchanged.
 - `eval_rag_hparams.py` writes a dense cache and a hybrid cache for every chunk setting and compares them under the same conditions (Hit@k, MRR@5, **Pool@20** = gold chunk among the candidates before reranking, retrieval time).
-- **No results yet.** It stays off in production until the 4-fold comparison shows a benefit.
+- **Result (2026-12-03):** Pool@20 dropped slightly in all 6 chunk settings. Hit@1 rose 3.3 points only for 600-char chunks; 300 and 400 were equal or worse. At the answer level (600 chars, Top-5, validation) correctness was 92.1% vs 94.7% for dense. **No consistent improvement, so `RAG_HYBRID` stays off.** The code remains so the comparison can be repeated on new data.
 
 ### 3-5. Tracing one question
 [`trace_query.py`](trace_query.py) prints, for one question, the label, each candidate's embedding similarity, reranker score, label boost and final rank, and the gate decision (no LLM call):
@@ -367,7 +394,7 @@ Documents placed in `data/welfare_docs/` are indexed automatically. Supported fo
 - **False premises**: the model still repeats wrong numbers or conditions from the question or invents amounts and ages. Human judgement: 9 of 24 false-premise questions (15% of all 60). Switching to 7.8B did not help. **Next:** a post-check that compares numbers and conditions (e.g. "excluded") in the answer with the sources.
 - **95% label target not reached** (validation 86–94%). Remaining errors are mostly definition boundaries and questions without keywords.
 - **Answer key and judging**: the answer key is an AI draft reviewed by one teammate. The adversarial set was judged by one teammate, and items #6 and #18 are disputed. A second independent reviewer is needed, as is a new adversarial set that was never used for tuning.
-- **Lecture metrics and hybrid search**: `eval_rag_hparams.py` is ready, but no server results yet (section 3-3, 3-4).
+- **Lecture metrics and hybrid search**: measured (section 3-3, 3-4). Differences between settings were within noise, so production settings did not change. Answer metrics rest on one fold of 38 questions and an LLM judge.
 - **Abnormal signals**: only 19 evaluation conversations (5 danger). Recall must be re-measured on a new sentence set.
 - **Weak topics**: customised elderly care Hit@3 40–45%, home-visit health care 58%.
 - **Response time**: answers and photo analysis can take tens of seconds (2.4B: about 4 s per answer on the 60-question run).
