@@ -294,6 +294,33 @@ EVIDENCE = {
 }
 
 
+# 주제마다 정답지의 질문 15개 중 '기준 답안·근거로 답이 되는' 5개를 고른다.
+# (예: '신청할 때 뭐가 필요한가요'(구비서류)·'집안일을 도와주나요'는 근거에 답이 없어 제외)
+# 1차 검색 실행 뒤 고쳤지만, 기준은 질문-답 일치만 보고 문항별 검색 결과는 보지 않았다.
+QUESTIONS = {
+    "경로우대": ["지하철 무료로 탈 수 있나요?", "만 65세인데 지하철을 무료로 이용할 수 있나요?",
+             "경로우대 혜택이 무엇이 있나요?", "공공시설 입장료 할인이 되나요?", "전철을 공짜로 탈 수 있나요?"],
+    "기초연금": ["기초연금은 어떻게 신청하나요?", "기초연금은 어디로 가서 신청하나요?", "기초연금은 누가 받을 수 있나요?",
+             "기초연금은 몇 살부터 받나요?", "기초연금은 국민연금공단에서도 신청되나요?"],
+    "노인맞춤돌봄": ["노인맞춤돌봄서비스는 어떻게 신청하나요?", "안부 전화를 받아볼 수 있나요?", "말벗이 되어주는 서비스가 있나요?",
+               "돌봄 서비스 대상 조건이 어떻게 되나요?", "노인맞춤돌봄 신청은 어디서 하나요?"],
+    "노인일자리": ["노인 일자리를 구하고 싶어요.", "시니어클럽에서 일자리를 소개받을 수 있나요?", "공익활동 일자리가 있나요?",
+              "노인 일자리 사업은 누가 참여할 수 있어요?", "노인 일자리 신청 자격이 어떻게 되나요?"],
+    "무료급식": ["무료로 밥 먹을 수 있는 곳 있나요?", "도시락 배달 서비스가 있나요?", "거동이 불편해서 못 나가는데 밥을 받아볼 수 있나요?",
+             "형편이 어려운데 식사 지원을 받을 수 있나요?", "끼니를 거를 때가 많은데 도움받을 수 있나요?"],
+    "방문건강관리": ["집에서 혈압 건강 체크 받고 싶어요.", "당뇨가 있는데 집에서 관리받을 수 있나요?", "만성질환이 있는데 방문 관리가 되나요?",
+               "고혈압 관리를 집에서 받고 싶어요.", "보건소에서 집으로 와 주는 서비스가 있나요?"],
+    "에너지바우처": ["겨울 난방비 지원 받을 수 있나요?", "에너지 바우처는 어떻게 신청하나요?", "에너지 바우처 대상이 누구인가요?",
+               "기초생활수급자인데 난방비 지원받을 수 있나요?", "냉난방비 지원 신청은 어디서 하나요?"],
+    "응급안전안심": ["혼자 사는데 응급상황이 걱정돼요.", "응급버튼을 설치할 수 있나요?", "집에 불이 나면 자동으로 신고가 되나요?",
+               "가스 누출도 감지가 되나요?", "응급상황 감지 장비는 어디서 신청해요?"],
+    "정신건강": ["우울하고 외로울 때 상담받고 싶어요.", "자살예방 상담 전화번호가 있나요?", "죽고 싶은 생각이 들 때 어디에 연락하나요?",
+             "상담 전화는 24시간 되나요?", "밤에 힘든 생각이 들 때 전화할 곳이 있나요?"],
+    "치매안심": ["치매 검진 무료로 받고 싶어요.", "치매 검사는 어디서 받나요?", "치매 상담을 받고 싶어요.",
+             "치매 조기검진은 무료인가요?", "치매안심센터에서 무슨 도움을 받을 수 있나요?"],
+}
+
+
 def cmd_draft_labels(args):
     if LABELS.exists() and not args.force:
         sys.exit(f"{LABELS} 가 이미 있습니다(검토 내용 보호). 다시 만들려면 --force")
@@ -309,11 +336,15 @@ def cmd_draft_labels(args):
         if missing:
             print(f"  ⚠ {topic}: 원문에서 정확히 한 번 찾지 못한 근거 {len(missing)}개 → {missing}")
         split = "dev" if ti % 2 == 0 else "test"           # 같은 주제(사실상 같은 질문)는 한 세트에만
-        for qi in range(0, len(rows), max(1, len(rows) // args.per_topic))[:args.per_topic]:
+        by_q = {r["q"]: i for i, r in enumerate(rows)}
+        missing_q = [q for q in QUESTIONS[topic] if q not in by_q]
+        if missing_q:
+            sys.exit(f"{topic}: 정답지에 없는 질문 {missing_q}")
+        for q in QUESTIONS[topic]:
             drafts.append({
-                "id": f"{topic}-{qi + 1:02d}", "question": rows[qi]["q"], "answerable": True,
-                "evidence": [[d, q] for d, q in evidence], "reference_answer": reference, "split": split,
-                "review": "AI 초안 — 근거 구절·기준 답안을 팀원이 원문과 대조해 확인",
+                "id": f"{topic}-{by_q[q] + 1:02d}", "question": q, "answerable": True,
+                "evidence": [[d, e] for d, e in evidence], "reference_answer": reference, "split": split,
+                "review": "AI 작성 · 사람 검토 없음 (AI 자체 점검: 근거-답안 일치, 질문-답 일치)",
             })
         print(f"  {topic} ({split}): 근거 {len(evidence)}개")
     unans = [r for r in adv if r["adv_type"] == "unanswerable"]
@@ -331,7 +362,8 @@ def cmd_draft_labels(args):
 
 def _review_sheet(drafts):
     """팀원 검토용: 주제마다 근거 구절·기준 답안을 한 번만 보여 준다(같은 주제 질문은 근거가 같음)."""
-    md = ["# 키트 평가 라벨 검토표 (AI 초안)", "",
+    md = ["# 키트 평가 라벨 검토표 (AI 작성 · 사람 검토 없음)", "",
+          "현재 라벨은 AI 가 원문을 읽고 작성했고 사람이 확인하지 않았다. 결과를 보고할 때 이 점을 함께 적는다.", "",
           f"`{LABELS}` 를 사람이 확인하기 위한 표. 주제마다 근거 구절이 원문 내용과 맞는지, "
           "기준 답안이 근거만으로 뒷받침되는지 보고 ☐ 에 표시한다. 고칠 때는 JSON 을 고친 뒤 "
           "`python3 evaluation/eval_kit.py check` 로 원문 위치를 다시 확인한다.", "",
@@ -570,7 +602,6 @@ def main():
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("export")
     d = sub.add_parser("draft-labels")
-    d.add_argument("--per-topic", type=int, default=5, help="주제마다 고를 질문 수(같은 주제는 같은 세트)")
     d.add_argument("--force", action="store_true")
     sub.add_parser("check")
     r = sub.add_parser("run")
