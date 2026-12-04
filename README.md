@@ -235,7 +235,7 @@ A retrieval method widely used in industry (lecture Week 15 p.11), added after t
 - `eval_rag_hparams.py` writes a dense cache and a hybrid cache for every chunk setting and compares them under the same conditions (Hit@k, MRR@5, **Pool@20** = gold chunk among the candidates before reranking, retrieval time).
 - **Result (2026-12-03):** Pool@20 dropped slightly in all 6 chunk settings. Hit@1 rose 3.3 points only for 600-char chunks; 300 and 400 were equal or worse. At the answer level (600 chars, Top-5, validation) correctness was 92.1% vs 94.7% for dense. **No consistent improvement, so `RAG_HYBRID` stays off.** The code remains so the comparison can be repeated on new data.
 
-### 3-5. Course evaluation kit (Sparse RAG) applied to our documents — retrieval measured (LLM run pending)
+### 3-5. Course evaluation kit (Sparse RAG) applied to our documents (2026-12-04)
 The course provides an evaluation kit (`Sparse_RAG_Final.zip`). [`evaluation/eval_kit.py`](evaluation/eval_kit.py) runs our documents and retrievers through it. The kit's metric, judging and selection code is imported unchanged. The kit itself is course material, so it is not in this repository: unzip it into `evaluation/sparse_rag_kit/` (git-ignored).
 
 What the kit changes compared with 3-1 and 3-3:
@@ -277,6 +277,31 @@ Adapted to our project:
 - Dense, rerank and hybrid swap order between label versions (a pilot run on the earlier AI-only labels put hybrid first). With 5 topics per split, these differences are within noise. Hybrid again showed no consistent gain (3-4).
 - Scores are low in absolute terms because one exact passage must be in the top k out of about 4,400 chunks. Our documents repeat the same facts in several places, so a chunk that answers correctly from another passage still counts as a miss.
 - The first configuration's search time includes model warm-up.
+
+**Answer results (`--llm`; generator `exaone3.5:2.4b` with the service prompt, judge `exaone3.5:7.8b` with the kit's `judge_answer`, no judge failures; 34 questions per split including 9 unanswerable)**
+
+| Dev | Correctness | Faithfulness | Response time |
+|---|---|---|---|
+| sparse (kit), fixed 240 / 40, k3 | 58.8% | 83.1% | 0.9 s |
+| sparse, ours 400 / 80, k3 | 70.6% | 81.2% | 1.0 s |
+| **dense, ours 400 / 80, k3 (chosen on dev)** | **88.2%** | 86.3% | 1.2 s |
+| rerank = production, 400 / 80, k3 (baseline) | 85.3% | 91.4% | 3.1 s* |
+| hybrid, 400 / 80, k3 | 85.3% | **93.2%** | 2.0 s |
+| rerank, 600 / 0, k3 | 79.4% | 89.8% | 2.5 s |
+| rerank, 400 / 80, k5 | 82.4% | 92.6% | 2.2 s |
+
+| Test (once) | Hit@k | Evidence Recall@k | Correctness | Faithfulness | Response time |
+|---|---|---|---|---|---|
+| Baseline (production) | 0.40 | 0.21 | 91.2% | 87.2% | 2.1 s |
+| Chosen (dense, no reranker) | 0.32 | 0.15 | 97.1% | 91.7% | 1.1 s |
+
+\* includes model warm-up.
+
+- **The clearest result:** with our retrievers the answers are correct 79–88% of the time on dev, against 59–71% with the kit's sparse retriever.
+- Between our own settings the differences are 1–3 questions out of 34 (one question = 2.9 points), so they are within noise. The dev rule (correctness first) picked dense retrieval without the reranker, which was also better on test by 2 questions and about 1 s faster, while its retrieval metrics were lower.
+- Correctness is much higher than Hit@k because our documents repeat the same facts in several places: an answer can be right without the one labelled passage. The correctness rate also includes the 9 unanswerable questions per split, where declining counts as correct.
+- **Production keeps the reranker.** This set has no false-premise questions. On the 60 adversarial questions (3-2), turning the reranker off increased automatic false answers (4 vs 2) and items needing review (10 vs 6), and the relevance gate relies on reranker scores. Dense-only is a speed option to re-test on that set.
+- Judgements are by an LLM, not by people; the labels are AI-written and checked by one teammate.
 
 ```bash
 python3 evaluation/eval_kit.py export                     # documents → TXT (server: OCR may add text, so re-check)
@@ -444,7 +469,7 @@ static/, assets/       PWA icons and manifest, optional banner image
 - **False premises**: the model still repeats wrong numbers or conditions from the question or invents amounts and ages. Human judgement: 9 of 24 false-premise questions (15% of all 60). Switching to 7.8B did not help. **Next:** a post-check that compares numbers and conditions (e.g. "excluded") in the answer with the sources.
 - **95% label target not reached** (validation 86–94%). Remaining errors are mostly definition boundaries and questions without keywords.
 - **Answer key and judging**: the answer key is an AI draft reviewed by one teammate. The adversarial set was judged by one teammate, and items #6 and #18 are disputed. A second independent reviewer is needed, as is a new adversarial set that was never used for tuning.
-- **Lecture metrics and hybrid search**: measured (section 3-3, 3-4). Differences between settings were within noise, so production settings did not change. Answer metrics rest on one fold of 38 questions and an LLM judge.
+- **Lecture metrics, course kit and hybrid search**: measured (sections 3-3 to 3-5). Differences between settings were within noise, so production settings did not change. Answer metrics rest on one fold of 38 questions and an LLM judge.
 - **Abnormal signals**: only 19 evaluation conversations (5 danger). Recall must be re-measured on a new sentence set.
 - **Weak topics**: customised elderly care Hit@3 40–45%, home-visit health care 58%.
 - **Response time**: answers and photo analysis can take tens of seconds (2.4B: about 4 s per answer on the 60-question run).
