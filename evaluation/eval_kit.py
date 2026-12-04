@@ -448,6 +448,36 @@ def _generate(question, ctx, retriever, top_score, gen_model):
     return ground_answer(clean_answer(raw), texts), ctx
 
 
+def _robust_chat_json(kit_chat_json, rag):
+    """키트의 chat_json 을 먼저 그대로 부르고, 실패하면(판정 모델이 같은 토큰을 반복해 Ollama 가
+    'token repeat limit' 로 끊는 경우, JSON 형식 오류) 같은 지시문·입력으로 반복 억제 옵션만 바꿔 다시 부른다.
+    판정 기준(지시문)과 채점 방식은 바꾸지 않는다."""
+    import urllib.request
+
+    def call(model, instruction, data):
+        try:
+            return kit_chat_json(model, instruction, data)
+        except (RuntimeError, ValueError):
+            pass
+        for temp in (0.2, 0.5):
+            body = {"model": model, "stream": False, "format": "json",
+                    "options": {"temperature": temp, "repeat_penalty": 1.15, "num_predict": 1024},
+                    "messages": [{"role": "system", "content": instruction},
+                                 {"role": "user", "content": json.dumps(data, ensure_ascii=False)}]}
+            req = urllib.request.Request(f"{rag.OLLAMA_URL.rstrip('/')}/api/chat",
+                                         data=json.dumps(body, ensure_ascii=False).encode("utf-8"),
+                                         headers={"Content-Type": "application/json"}, method="POST")
+            try:
+                with urllib.request.urlopen(req, timeout=180) as res:
+                    out = json.loads(json.load(res)["message"]["content"])
+                if isinstance(out, dict):
+                    return out
+            except Exception:                                    # 다음 설정으로 한 번 더
+                continue
+        raise RuntimeError("judge failed after retries")
+    return call
+
+
 def evaluate_configs(jobs, use_llm, gen_model, judge_model):
     """jobs = [(name, retriever, index, questions, k, split)] → 문항별 행 목록들."""
     _, ev, _, rag = _kit()
@@ -478,18 +508,22 @@ def evaluate_configs(jobs, use_llm, gen_model, judge_model):
                 ans, used = _generate(r["question"], r["_res"], r["_retriever"], top, gen_model)
                 _put(key, {"answer": ans, "context": rag.build_context(used),
                            "generation_ms": (time.perf_counter() - t0) * 1000})
-    # 2단계: 판정 모델만 (키트의 judge_answer 그대로)
+    # 2단계: 판정 모델만 (키트의 judge_answer 그대로, chat_json 만 재시도 가능하게 감쌈)
     _unload(gen_model)
+    if not getattr(ev.chat_json, "_robust", False):
+        ev.chat_json = _robust_chat_json(ev.chat_json, rag)
+        ev.chat_json._robust = True
     for rows in out:
         for r in rows:
             g = _cache()[json.dumps(["gen", gen_model, r["config"], r["id"]], ensure_ascii=False)]
             jkey = json.dumps(["judge", judge_model, r["config"], r["id"], g["answer"]], ensure_ascii=False)
-            if jkey not in _cache():
+            old = _cache().get(jkey)
+            if old is None or str(old.get("correctness_reason", "")).startswith("judge error"):   # 예전 실패 기록은 다시 판정
                 try:
                     j = ev.judge_answer(r["_q"], g["answer"], g["context"])
-                except ValueError as e:                          # 판정 형식 오류 → 오답·충실도 제외로 기록
-                    j = {"correct": False, "correctness_reason": f"judge error: {e}", "claims": [],
-                         "faithfulness_pct": None}
+                except (RuntimeError, ValueError) as e:           # 재시도 후에도 실패 → 정확성·충실성 집계에서 제외
+                    j = {"judge_error": str(e), "claims": [], "faithfulness_pct": None}
+                    print(f"  [판정 실패] {r['config']} {r['id']}: {e}", flush=True)
                 _put(jkey, j)
             r.update(answer=g["answer"], context=g["context"], generation_ms=g["generation_ms"],
                      response_ms=r["search_ms"] + g["generation_ms"], **_cache()[jkey])
@@ -537,6 +571,9 @@ def cmd_run(args):
                 for x in ("_res", "_q", "_retriever"):
                     r.pop(x, None)
             s = ev.summarize(rows)
+            if args.llm:
+                s["answer_correctness_n"] = sum("correct" in r for r in rows)
+                s["judge_errors_n"] = sum("judge_error" in r for r in rows)
             idx, build_ms = index_for(c)
             res.append(({"split": split, "config": name(c), "retriever": c[0], "chunker": c[1],
                          "chunks": len(idx.chunks), "index_build_ms": build_ms, **s}, rows))
@@ -585,7 +622,8 @@ def _report(out, report, base, sel, llm, n_dev, n_test, gen_model, judge_model):
             ("all_evidence_at_k", "근거전부@k", 0), ("mean_search_ms", "검색 ms", 0)]
     if llm:
         cols += [("answer_correctness_pct", "정확성 %", 1), ("faithfulness_pct", "충실성 %", 1),
-                 ("mean_generation_ms", "생성 ms", 0), ("mean_response_ms", "응답 ms", 0)]
+                 ("mean_generation_ms", "생성 ms", 0), ("mean_response_ms", "응답 ms", 0),
+                 ("judge_errors_n", "판정실패", 0)]
     lines = ["# 교수님 Sparse RAG 키트 기준 평가 (eval_kit.py)", "",
              f"- 라벨: `{LABELS}` (dev {n_dev} · test {n_test}문항, 근거 구절은 AI 초안 + 팀원 검토 대상)",
              f"- 기준선(첫 설정): `{base}` · dev 선택: `{sel}`",
