@@ -16,6 +16,7 @@
   · 검색기: sparse = 키트의 문자 2~4-gram TF-IDF / dense = bge-m3
            rerank = 서비스 검색(bge-m3 후보 20 → bge-reranker → 라벨 가점, 코드북 설정)
            hybrid = BM25 + bge-m3 를 RRF 로 합친 후보 → rerank 와 동일
+           hyde_dense / hyde = HyDE(LLM 이 쓴 가상 안내문 + 질문의 평균 벡터로 검색) → dense / rerank 와 동일
   · 생성: 서비스 답변 프롬프트(EXAONE)와 후처리, rerank/hybrid 는 관련성 게이트도 서비스와 같게 적용
   · 서버(RAM 15GB) OOM 방지: 생성 모델로 전부 답변 → 내림 → 판정 모델로 전부 판정 → 내림. 중간에 끊겨도 이어서 실행.
 
@@ -184,8 +185,11 @@ class DenseIndex:
             self.emb = np.asarray(_embedder().encode([c["text"] for c in chunks]), dtype="float32")
             np.save(path, self.emb)
 
+    def _qvec(self, question):
+        return self.np.asarray(_embedder().encode([question]), dtype="float32")[0]
+
     def ranked(self, question, n):
-        q = self.np.asarray(_embedder().encode([question]), dtype="float32")[0]
+        q = self._qvec(question)
         s = self.emb @ q
         top = self.np.argsort(-s)[:n]
         return [(int(i), float(s[i])) for i in top]
@@ -223,6 +227,52 @@ class RerankIndex(DenseIndex):
         return [{**self.chunks[cand[j]], "score": rel.get(j, 0.0)} for j in order[:k]]
 
 
+# ---------------------------------------------------------------------------
+# HyDE (Hypothetical Document Embeddings, Gao et al., ACL 2023)
+#   질문을 바로 임베딩하지 않고, LLM 이 '이 질문에 답하는 안내문 문단'을 먼저 지어 쓰게 한 뒤
+#   (질문 벡터 + 가상 문단 벡터)의 평균으로 검색한다. 어르신의 구어체 질문("끼니를 거를 때가 많은데…")과
+#   행정 문서의 문어체("경로식당 무료급식 지원 대상…") 사이의 표현 차이를 줄이려는 목적.
+#   · hyde_dense = HyDE 벡터로 bge-m3 검색만 (dense 와 비교)
+#   · hyde       = HyDE 벡터로 후보 20개 → 재정렬기는 '원래 질문'으로 채점 → 라벨 가점 → 게이트 (rerank 와 비교)
+#   가상 문단은 캐시에 저장하고, 만들 때 걸린 시간은 매번 검색 시간에 더한다(캐시로 빨라 보이지 않게).
+# ---------------------------------------------------------------------------
+HYDE_PROMPT = ("다음은 어르신이 복지 상담 챗봇에 한 질문입니다.\n"
+               "이 질문에 답하는 정부 복지 사업 안내문의 한 문단을 공식 문서 문체로 3~4문장 작성하세요. "
+               "사업 이름, 지원 대상, 지원 내용, 신청 방법이 들어가게 쓰세요. 설명이나 머리말 없이 문단만 쓰세요.\n\n"
+               "질문: {q}\n안내문:")
+
+
+def _hyde_passage(question):
+    from src import config
+    from eval_rag_hparams import _ollama
+    model = _os.environ.get("HYDE_MODEL", config.LLM_MODEL)
+    key = json.dumps(["hyde", model, question], ensure_ascii=False)
+    if key in _cache():
+        return _cache()[key], True
+    t0 = time.perf_counter()
+    text = _ollama(model, HYDE_PROMPT.format(q=question), num_predict=200).strip()
+    _put(key, {"passage": text, "ms": (time.perf_counter() - t0) * 1000})
+    return _cache()[key], False
+
+
+class _HydeMixin:
+    extra_ms = 0.0
+
+    def _qvec(self, question):
+        h, cached = _hyde_passage(question)
+        self.extra_ms = h["ms"] if cached else 0.0      # 새로 만들었으면 이미 검색 시간에 포함됨
+        v = self.np.asarray(_embedder().encode([question, h["passage"]]), dtype="float32").mean(axis=0)
+        return v / (self.np.linalg.norm(v) or 1.0)
+
+
+class HydeDenseIndex(_HydeMixin, DenseIndex):
+    pass
+
+
+class HydeRerankIndex(_HydeMixin, RerankIndex):
+    pass
+
+
 def make_index(retriever, chunks, tag):
     if retriever == "sparse":
         return _kit()[3].SparseIndex(chunks)
@@ -230,6 +280,10 @@ def make_index(retriever, chunks, tag):
         return DenseIndex(chunks, tag)
     if retriever in ("rerank", "hybrid"):
         return RerankIndex(chunks, tag, hybrid=retriever == "hybrid")
+    if retriever == "hyde_dense":
+        return HydeDenseIndex(chunks, tag)
+    if retriever == "hyde":
+        return HydeRerankIndex(chunks, tag)
     raise ValueError(retriever)
 
 
@@ -442,7 +496,7 @@ def _generate(question, ctx, retriever, top_score, gen_model):
     from src.llm import ANSWER_SYSTEM_PROMPT, OFF_DOMAIN_REPLY, build_answer_prompt, clean_answer, ground_answer
     from eval_rag_hparams import _ollama
     texts = [c["text"] for c in ctx]
-    if not texts or (retriever in ("rerank", "hybrid") and top_score < config.RAG_MIN_RELEVANCE):
+    if not texts or (retriever in ("rerank", "hybrid", "hyde") and top_score < config.RAG_MIN_RELEVANCE):
         return OFF_DOMAIN_REPLY, []
     raw = _ollama(gen_model, build_answer_prompt(question, texts), system=ANSWER_SYSTEM_PROMPT, num_predict=256)
     return ground_answer(clean_answer(raw), texts), ctx
@@ -489,6 +543,7 @@ def evaluate_configs(jobs, use_llm, gen_model, judge_model):
             t0 = time.perf_counter()
             res = index.search(q["question"], k)
             ms = (time.perf_counter() - t0) * 1000
+            ms += getattr(index, "extra_ms", 0.0)          # HyDE: 캐시에서 꺼낸 가상 문단은 만들 때 걸린 시간을 더함
             rows.append({"split": split, "config": name, "id": q["id"], "question": q["question"],
                          "answerable": q["answerable"], "retrieved": [x["id"] for x in res],
                          "retrieved_scores": [x["score"] for x in res], "gold_spans": q["spans"],
