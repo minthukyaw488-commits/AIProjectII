@@ -235,7 +235,7 @@ A retrieval method widely used in industry (lecture Week 15 p.11), added after t
 - `eval_rag_hparams.py` writes a dense cache and a hybrid cache for every chunk setting and compares them under the same conditions (Hit@k, MRR@5, **Pool@20** = gold chunk among the candidates before reranking, retrieval time).
 - **Result (2026-12-03):** Pool@20 dropped slightly in all 6 chunk settings. Hit@1 rose 3.3 points only for 600-char chunks; 300 and 400 were equal or worse. At the answer level (600 chars, Top-5, validation) correctness was 92.1% vs 94.7% for dense. **No consistent improvement, so `RAG_HYBRID` stays off.** The code remains so the comparison can be repeated on new data.
 
-### 3-5. Course evaluation kit (Sparse RAG) applied to our documents — *retrieval measured, LLM run pending*
+### 3-5. Course evaluation kit (Sparse RAG) applied to our documents — retrieval measured (LLM run pending)
 The course provides an evaluation kit (`Sparse_RAG_Final.zip`). [`evaluation/eval_kit.py`](evaluation/eval_kit.py) runs our documents and retrievers through it. The kit's metric, judging and selection code is imported unchanged. The kit itself is course material, so it is not in this repository: unzip it into `evaluation/sparse_rag_kit/` (git-ignored).
 
 What the kit changes compared with 3-1 and 3-3:
@@ -255,7 +255,28 @@ Adapted to our project:
 
 - Labels: [`data/eval/kit_labels.json`](data/eval/kit_labels.json) — 10 topics × 5 questions (25 dev / 25 test) + 18 unanswerable. **Evidence passages, reference answers and the choice of questions were written by an AI (Claude) and then checked by one teammate** (2026-12-04, with the review sheet): 7 of 10 topics OK; 4 questions did not match their reference answer and were replaced (the replacements were chosen by the AI and not re-reviewed). The 18 unanswerable questions were not reviewed. The AI picked the passages by reading the exported text, rewrote the reference answers to contain only facts found in those passages, and kept only questions that the reference answer actually answers. The question choice was revised after a pilot retrieval run, using question–answer fit only, without looking at per-question results. Report kit results as "AI-written labels checked by one teammate". Review sheet for later: [`data/eval/kit_labels_review.md`](data/eval/kit_labels_review.md).
 - Settings: [`evaluation/kit_configs.json`](evaluation/kit_configs.json), rows `[retriever, chunker, chunk size, overlap, top-k]`; the first row (production) is the baseline.
-- A local smoke test with the kit retriever only (`--only sparse`) gave Hit@3 of 4–12% on the AI-draft labels, far below the keyword-based Hit@3 in 3-1. This is expected: one exact passage must be in the top 3 out of about 4,400 chunks. These are not reported results.
+**Retrieval results (2026-12-04, server, teammate-checked labels; 25 answerable questions per split, 5 topics each)**
+
+| Setting `[retriever, chunker, size, overlap, k]` | Dev Hit@k | Dev MRR@k | Dev Evidence Recall@k | Search time |
+|---|---|---|---|---|
+| sparse (kit TF-IDF), fixed 240 / 40, k3 | 0.20 | 0.11 | 0.07 | 21 ms |
+| sparse, ours 400 / 80, k3 | 0.20 | 0.17 | 0.10 | 18 ms |
+| dense (bge-m3), ours 400 / 80, k3 | 0.48 | 0.42 | 0.27 | 25 ms |
+| **rerank = production, ours 400 / 80, k3 (baseline)** | 0.52 | 0.43 | 0.26 | ~0.8 s |
+| hybrid, ours 400 / 80, k3 | 0.52 | 0.43 | 0.25 | 0.8 s |
+| **rerank, ours 600 / 0, k3 (chosen on dev)** | **0.64** | 0.43 | **0.36** | 1.2 s |
+| rerank, ours 400 / 80, k5 | 0.56 | 0.44 | 0.30 | 0.8 s |
+
+| Test (once) | Hit@k | MRR@k | Evidence Recall@k | All Evidence@k | Search time |
+|---|---|---|---|---|---|
+| Baseline (production 400 / 80, k3) | 0.40 | 0.31 | 0.21 | 0 | 0.8 s |
+| Chosen (600 / 0, k3) | 0.48 | 0.31 | 0.27 | 0 | 1.2 s |
+
+- Our neural retrievers find the labelled passage two to three times as often as the kit's character TF-IDF.
+- 600-character chunks were chosen again, as in 3-3. The test gain is 2 questions out of 25 for Hit@k, with no MRR gain and about 0.4 s slower search. **Production is not changed on this evidence alone.**
+- Dense, rerank and hybrid swap order between label versions (a pilot run on the earlier AI-only labels put hybrid first). With 5 topics per split, these differences are within noise. Hybrid again showed no consistent gain (3-4).
+- Scores are low in absolute terms because one exact passage must be in the top k out of about 4,400 chunks. Our documents repeat the same facts in several places, so a chunk that answers correctly from another passage still counts as a miss.
+- The first configuration's search time includes model warm-up.
 
 ```bash
 python3 evaluation/eval_kit.py export                     # documents → TXT (server: OCR may add text, so re-check)
