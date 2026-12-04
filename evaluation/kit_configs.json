@@ -1,0 +1,9 @@
+[
+  ["rerank", "ours",  400, 80, 3],
+  ["sparse", "fixed", 240, 40, 3],
+  ["sparse", "ours",  400, 80, 3],
+  ["dense",  "ours",  400, 80, 3],
+  ["hybrid", "ours",  400, 80, 3],
+  ["rerank", "ours",  600, 0,  3],
+  ["rerank", "ours",  400, 80, 5]
+]

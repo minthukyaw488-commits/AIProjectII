@@ -41,3 +41,7 @@ data/pw_requests.json
 # 검색 후보 캐시(서버에서 생성, 수십 MB) — 커밋하지 않음
 data/eval/cv_cache/
 data/eval/hp_cache/
+
+# 교수님 Sparse RAG 키트(수업 자료, 저장소에 올리지 않음)와 그 실행 결과
+evaluation/sparse_rag_kit/
+data/eval/kit/

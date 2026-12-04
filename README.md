@@ -235,13 +235,43 @@ A retrieval method widely used in industry (lecture Week 15 p.11), added after t
 - `eval_rag_hparams.py` writes a dense cache and a hybrid cache for every chunk setting and compares them under the same conditions (Hit@k, MRR@5, **Pool@20** = gold chunk among the candidates before reranking, retrieval time).
 - **Result (2026-12-03):** Pool@20 dropped slightly in all 6 chunk settings. Hit@1 rose 3.3 points only for 600-char chunks; 300 and 400 were equal or worse. At the answer level (600 chars, Top-5, validation) correctness was 92.1% vs 94.7% for dense. **No consistent improvement, so `RAG_HYBRID` stays off.** The code remains so the comparison can be repeated on new data.
 
-### 3-5. Tracing one question
+### 3-5. Course evaluation kit (Sparse RAG) applied to our documents — *code ready, server run pending*
+The course provides an evaluation kit (`Sparse_RAG_Final.zip`). [`evaluation/eval_kit.py`](evaluation/eval_kit.py) runs our documents and retrievers through it. The kit's metric, judging and selection code is imported unchanged. The kit itself is course material, so it is not in this repository: unzip it into `evaluation/sparse_rag_kit/` (git-ignored).
+
+What the kit changes compared with 3-1 and 3-3:
+- **Relevance is evidence-based, not keyword-based.** A label is a passage copied verbatim from a source document. A chunk counts as relevant only if it contains the whole passage. Metrics: Precision · Recall · Hit · MRR · Evidence Recall · All Evidence @k; with `--llm`, also Answer Correctness · Faithfulness and search / generation / response time.
+- **Dev / test split by topic.** The 15 paraphrases of one topic share one answer, so they stay in the same split. A setting is chosen on dev, then the baseline (first setting) and the chosen setting are measured once on test.
+- **Unanswerable questions.** The 18 "detail not in the documents" questions from the adversarial set are labelled `answerable: false`. They are excluded from retrieval metrics; with `--llm` the judge checks that the answer declines.
+
+Adapted to our project:
+
+| Part | Kit | Ours (added) |
+|---|---|---|
+| Documents | UTF-8 TXT | `export`: PDF / MD / XLSX → TXT with the same cleaning as the service (`data/eval/kit/documents/`, git-ignored) |
+| Chunker | fixed character windows | `ours`: the service chunker with source offsets (checked to match `chunk_text` exactly on all documents) |
+| Retriever | char 2–4-gram TF-IDF (`sparse`) | `dense` (bge-m3), `rerank` (= production: 20 candidates → reranker → label boost), `hybrid` (BM25 + bge-m3 RRF → rerank) |
+| Generation | kit prompt (qwen2.5:3b) | service prompt and post-processing with EXAONE; `rerank`/`hybrid` also apply the relevance gate |
+| Judge | `judge_answer` | unchanged, run with `exaone3.5:7.8b`; answers first, then judgements, one model in memory at a time |
+
+- Labels: [`data/eval/kit_labels.json`](data/eval/kit_labels.json) — 10 topics × 5 questions (25 dev / 25 test) + 18 unanswerable. **Evidence passages and reference answers are an AI draft** (picked by reading the exported text; reference answers rewritten to contain only facts found in the documents) and must be checked by a teammate with [`data/eval/kit_labels_review.md`](data/eval/kit_labels_review.md) before final numbers are reported.
+- Settings: [`evaluation/kit_configs.json`](evaluation/kit_configs.json), rows `[retriever, chunker, chunk size, overlap, top-k]`; the first row (production) is the baseline.
+- A local smoke test with the kit retriever only (`--only sparse`) gave Hit@3 of 4–12% on the AI-draft labels, far below the keyword-based Hit@3 in 3-1. This is expected: one exact passage must be in the top 3 out of about 4,400 chunks. These are not reported results.
+
+```bash
+python3 evaluation/eval_kit.py export                     # documents → TXT (server: OCR may add text, so re-check)
+python3 evaluation/eval_kit.py check                      # every evidence passage occurs exactly once in its document
+EMBED_DEVICE=cuda python3 evaluation/eval_kit.py run      # retrieval metrics, all settings
+EMBED_DEVICE=cuda nohup python3 -u evaluation/eval_kit.py run --llm --out llm > kit_llm.log 2>&1 &
+cat data/eval/kit/results/retrieval/report.md
+```
+
+### 3-6. Tracing one question
 [`evaluation/trace_query.py`](evaluation/trace_query.py) prints, for one question, the label, each candidate's embedding similarity, reranker score, label boost and final rank, and the gate decision (no LLM call):
 ```bash
 python3 evaluation/trace_query.py "기초연금은 어디로 가서 신청하나요?"
 ```
 
-### 3-6. Earlier metrics (2026-11-14, 200 questions, single run)
+### 3-7. Earlier metrics (2026-11-14, 200 questions, single run)
 - Retrieval Hit@1 63% · Hit@3 75% · out-of-scope refusal 98%
 - Abnormal-signal "danger" recall **20%** (before the crisis keywords were extended). Some added phrases overlap with the evaluation sentences, so **this must be re-measured on a new sentence set**.
 
@@ -379,6 +409,7 @@ static/, assets/       PWA icons and manifest, optional banner image
 | `evaluation/trace_query.py` | Step-by-step trace of one question through retrieval |
 | `evaluation/make_ground_truth.py`, `make_eval200.py` | Build the answer key in `data/eval/` |
 | `evaluation/evaluate_rag.py` | RAGAS-style check (context precision/recall, faithfulness, relevance) |
+| `evaluation/eval_kit.py` | Course evaluation kit on our documents and retrievers (evidence-based metrics) |
 | `docs/LABELS.md` | Label definitions, keywords, score definitions, evaluation data |
 | `deploy/` | systemd, Apache, HTTPS and deployment guide |
 | `scripts/create_admin.py` | Create an admin account |
